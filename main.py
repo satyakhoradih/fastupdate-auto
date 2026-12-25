@@ -1,6 +1,7 @@
 import os
 import json
 import re
+from urllib.parse import urljoin
 import requests
 from bs4 import BeautifulSoup
 from google import genai
@@ -8,7 +9,15 @@ from google.genai import types
 
 # --- SETTINGS ---
 SOURCE_URLS = [
-    "https://www.sarkariresult.com/",  # Yahan apni target websites ke links add karein
+    "https://www.sarkariresult.com/",
+    "https://www.freejobalert.com/",
+    "https://www.rojgarresult.com/",
+    "https://sarkarijobfind.com/",
+    "https://www.jobrojgar.com/",
+    "https://officialsarkariresult.com/",
+    "https://allgovernmentjobs.in/",
+    "https://jobsarkari.com/",
+    
 ]
 IS_DRAFT = True  # Direct publish ke liye False karein
 POSTED_FILE = "posted.json"
@@ -35,17 +44,30 @@ def save_posted(posted_list):
 
 
 def fetch_new_links(posted_urls):
-    headers = {"User-Agent": "Mozilla/5.0"}
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
     new_items = []
+    seen = set()
     for url in SOURCE_URLS:
         try:
             res = requests.get(url, headers=headers, timeout=15)
+            print(f"Scanned {url} -> Status: {res.status_code}")
+            if res.status_code != 200:
+                continue
             soup = BeautifulSoup(res.text, "html.parser")
             for a in soup.find_all("a", href=True):
-                title = a.get_text(strip=True)
-                href = a["href"]
-                if len(title) > 15 and href.startswith("http") and href not in posted_urls:
-                    new_items.append({"title": title, "url": href})
+                title = a.get_text(" ", strip=True)
+                full_url = urljoin(url, a["href"])
+                if (
+                    len(title) > 15
+                    and full_url.startswith("http")
+                    and full_url not in posted_urls
+                    and full_url not in seen
+                ):
+                    seen.add(full_url)
+                    new_items.append({"title": title, "url": full_url})
         except Exception as e:
             print(f"Error scanning {url}: {e}")
     return new_items[:40]
@@ -84,26 +106,44 @@ def post_to_blogger(title, html_content, labels):
     return res.json()
 
 
+def extract_json(text):
+    text = text.strip()
+    match = re.search(r"\{.*\}", text, re.DOTALL)
+    if match:
+        return json.loads(match.group(0))
+    return json.loads(text)
+
+
 def main():
     posted_urls = load_posted()
     candidates = fetch_new_links(posted_urls)
-    if not candidates:
-        print("Koi naya update nahi mila.")
-        return
-
     client = genai.Client(api_key=GEMINI_API_KEY)
 
-    pick_prompt = f"""
-    Niche diye gaye latest sarkari job/admit card/result links mein se SIRF 1 sabse zyada searchable aur high-demand update chuno (jaise SSC, Railway, UP Police, UPSSSC, Banking, Board Result/Admit Card).
-    Sirf valid JSON return karo: {{"title": "...", "url": "..."}}
-    Links: {json.dumps(candidates, ensure_ascii=False)}
-    """
-    pick_res = client.models.generate_content(
-        model="gemini-2.5-flash",
-        contents=pick_prompt,
-        config=types.GenerateContentConfig(response_mime_type="application/json"),
-    )
-    chosen = json.loads(pick_res.text)
+    if candidates:
+        pick_prompt = f"""
+        Niche diye gaye latest sarkari job/admit card/result links mein se SIRF 1 sabse zyada searchable aur high-demand update chuno (jaise SSC, Railway, UP Police, UPSSSC, Banking, Board Result/Admit Card).
+        Sirf valid JSON return karo: {{"title": "...", "url": "..."}}
+        Links: {json.dumps(candidates, ensure_ascii=False)}
+        """
+        pick_res = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=pick_prompt,
+            config=types.GenerateContentConfig(response_mime_type="application/json"),
+        )
+        chosen = extract_json(pick_res.text)
+    else:
+        print("Direct scraping se link nahi mila, Gemini Search se latest update khoj rahe hain...")
+        search_prompt = f"""
+        Aaj ki sabse latest aur sabse zyada searchable Indian Sarkari Naukri, Admit Card ya Result update khojo jo in URLs/topics mein pehle se na ho: {json.dumps(posted_urls[-20:], ensure_ascii=False)}.
+        Sirf valid JSON return karo: {{"title": "...", "url": "official ya reliable source URL"}}
+        """
+        pick_res = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=search_prompt,
+            config=types.GenerateContentConfig(tools=[{"google_search": {}}]),
+        )
+        chosen = extract_json(pick_res.text)
+
     print(f"Selected topic: {chosen['title']} -> {chosen['url']}")
 
     with open(PROMPT_FILE, "r", encoding="utf-8") as f:
@@ -116,7 +156,7 @@ def main():
     Topic: {chosen['title']}
 
     IMPORTANT OUTPUT FORMAT:
-    Sirf ek valid JSON object return karo jisme yeh 3 keys hon:
+    Sirf ek valid JSON object return karo jisme yeh 3 keys hon (koi extra text ya markdown backticks nahi):
     1. "post_title": SEO optimized Hindi-English Post Title
     2. "labels": ["Latest Jobs" ya "Admit Card" ya "Result", "Sarkari Naukri"]
     3. "html_content": Pura Blogger HTML code (single line mein, bina kisi newline ya empty line ke, bina html/head/body/H1 tag ke).
@@ -124,13 +164,10 @@ def main():
     gen_res = client.models.generate_content(
         model="gemini-2.5-flash",
         contents=article_prompt,
-        config=types.GenerateContentConfig(
-            tools=[{"google_search": {}}],
-            response_mime_type="application/json",
-        ),
+        config=types.GenerateContentConfig(tools=[{"google_search": {}}]),
     )
 
-    post_data = json.loads(gen_res.text)
+    post_data = extract_json(gen_res.text)
     clean_html = re.sub(r"\s*\n\s*", "", post_data["html_content"]).strip()
 
     result = post_to_blogger(post_data["post_title"], clean_html, post_data.get("labels", []))
