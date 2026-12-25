@@ -126,7 +126,7 @@ def main():
         Links: {json.dumps(candidates, ensure_ascii=False)}
         """
         pick_res = client.models.generate_content(
-            model="gemini-2.5-flash",
+            model="gemini-3.5-flash-lite",
             contents=pick_prompt,
             config=types.GenerateContentConfig(response_mime_type="application/json"),
         )
@@ -138,7 +138,7 @@ def main():
         Sirf valid JSON return karo: {{"title": "...", "url": "official ya reliable source URL"}}
         """
         pick_res = client.models.generate_content(
-            model="gemini-2.5-flash",
+            model="gemini-3.5-flash-lite",
             contents=search_prompt,
             config=types.GenerateContentConfig(tools=[{"google_search": {}}]),
         )
@@ -162,7 +162,7 @@ def main():
     3. "html_content": Pura Blogger HTML code (single line mein, bina kisi newline ya empty line ke, bina html/head/body/H1 tag ke).
     """
     gen_res = client.models.generate_content(
-        model="gemini-2.5-flash",
+        model="gemini-3.5-flash-lite",
         contents=article_prompt,
         config=types.GenerateContentConfig(tools=[{"google_search": {}}]),
     )
