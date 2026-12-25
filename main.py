@@ -327,11 +327,17 @@ def main():
        - **Salary, Pay Scale & Gross Salary Breakdown (Detailed Table):** Basic Pay, DA, HRA, TA, Gross Salary aur In-Hand Salary.
        - **Selection Process & Exam Pattern**
        - **How to Apply Online (Step-by-Step)**
-       - **IMPORTANT LINKS SECTION (BOLD, EYE-CATCHING & RESPONSIVE):**
+       - **IMPORTANT LINKS SECTION (STRICT 2-COLUMN TABLE FORMAT — LEFT NAME, RIGHT BUTTON):**
          Is pure section ko is bold spotlight box mein wrap karo:
-         `<div style="background: linear-gradient(135deg, #fffbeb 0%, #eff6ff 100%); border: 3px solid #1e3a8a; border-radius: 14px; padding: 18px; margin: 28px 0; box-shadow: 0 8px 24px rgba(30,58,138,0.18);">`
-         Andar bold heading do: `<h2 style="background: #1e3a8a; color: #facc15; padding: 12px 16px; border-radius: 8px; font-size: 20px; font-weight: 800; text-align: center; margin: 0 0 16px 0; letter-spacing: 0.5px;">🔗 Important Links (महत्वपूर्ण लिंक्स)</h2>`
-         Niche diye gaye `Official Links Found on Page` mein jitne bhi kaam ke links mile hain (Apply Online, Registration, Login, Notification PDF, Syllabus, Admit Card, Result, Official Website), **UN SABHI KO** alag-alag rows aur bade, bold, full-width responsive buttons ke sath lagao (`display:inline-block; min-width:160px; text-align:center; padding:10px 20px; border-radius:8px; font-weight:800; font-size:15px; color:#ffffff !important; text-decoration:none; box-shadow:0 3px 8px rgba(0,0,0,0.15);`). Last row mein `Latest Sarkari Jobs Update` -> `https://fastupdatebyshivam.in` lagao.
+         `<div style="background: linear-gradient(135deg, #fffbeb 0%, #eff6ff 100%); border: 3px solid #1e3a8a; border-radius: 14px; padding: 16px; margin: 28px 0; box-shadow: 0 8px 24px rgba(30,58,138,0.18);">`
+         Andar bold heading do: `<h2 style="background: #1e3a8a; color: #facc15; padding: 12px 16px; border-radius: 8px; font-size: 20px; font-weight: 800; text-align: center; margin: 0 0 14px 0;">🔗 Important Links (महत्वपूर्ण लिंक्स)</h2>`
+         Iske andar STRICTLY ek **2-column HTML Table** banao (`<div style="overflow-x:auto;"><table style="width:100%; border-collapse:collapse; background:#ffffff; border:1px solid #cbd5e1;">`):
+         * **Table Header:** Left `<th>` = `विवरण (Important Link Name)` (`width:60%`), Right `<th>` = `क्लिक करें (Action)` (`width:40%; text-align:center;`).
+         * **Har Row (`<tr>`):**
+           - **Left Column (`<td style="padding:12px 14px; border:1px solid #cbd5e1; font-weight:700; color:#0f172a; font-size:15px;">`):** Yahan link ka naam likho (jaise: Apply Online, Download Notification PDF, Corrigendum Notice, Official Website, etc.).
+           - **Right Column (`<td style="padding:10px 12px; border:1px solid #cbd5e1; text-align:center;">`):** Yahan clickable button lagao (`<a href="URL" target="_blank" rel="noopener noreferrer" style="display:inline-block; min-width:130px; text-align:center; padding:8px 16px; border-radius:6px; font-weight:700; font-size:14px; color:#ffffff !important; text-decoration:none; background:#16a34a; box-shadow:0 2px 6px rgba(0,0,0,0.15);">Click Here</a>`).
+           - Alag-alag rows ke buttons ke liye alag bright colors use karo (Apply/Registration ke liye `#16a34a`, Notification/PDF ke liye `#dc2626`, Notice/Admit Card/Result ke liye `#2563eb`, Official Website ke liye `#7c3aed`, FastUpdate Home ke liye `#ea580c`).
+         * Niche diye gaye `Official Links Found on Page` mein jitne bhi kaam ke links mile hain, **UN SABHI KO** is 2-column table mein alag-alag row mein lagao, aur aakhiri row mein Left = `Latest Sarkari Jobs Update` aur Right = `Click Here` (`https://fastupdatebyshivam.in`) lagao.
        - **6 Detailed FAQs + JSON-LD FAQ Schema.**
     4. FONT & STYLING (Standard 16px Post Font):
        - Main wrapper: `<div style="font-family: 'Noto Sans Devanagari', 'Segoe UI', Roboto, Arial, sans-serif; color: #1e293b; line-height: 1.75; font-size: 16px; max-width: 100%; margin: 0 auto;">`
