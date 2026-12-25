@@ -20,7 +20,7 @@ SOURCE_URLS = [
     "https://allgovernmentjobs.in/",
     "https://jobsarkari.com/",
 ]
-IS_DRAFT = True  # Direct publish ke liye False karein
+IS_DRAFT = False  # Direct publish ke liye False karein
 POSTED_FILE = "posted.json"
 PROMPT_FILE = "prompt.txt"
 MODEL_NAME = "gemini-3.5-flash-lite"
