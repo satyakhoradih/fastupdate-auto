@@ -23,6 +23,7 @@ SOURCE_URLS = [
 IS_DRAFT = True  # Direct publish ke liye False karein
 POSTED_FILE = "posted.json"
 PROMPT_FILE = "prompt.txt"
+LOGO_FILES = ["logo.jpg", "logo.png", "logo.jpeg"]
 MODEL_NAME = "gemini-3.5-flash-lite"
 
 # --- ENV VARIABLES ---
@@ -50,7 +51,7 @@ GOOD_JOB_WORDS = [
     "recruitment", "vacancy", "admit card", "result", "online form",
     "answer key", "merit list", "notification", "bharti", "constable",
     "clerk", "officer", "teacher", "assistant", "engineer", "apprentice",
-    "ssc", "upsc", "rrb", "ibps", "sbi", "upsssc", "uppsc", "bpsc", "dsssb", "mppsc",
+    "ssc", "upsc", "rrb", "ibps", "sbi", "upsssc", "uppsc", "bpsc", "dsssb", "mppsc", "yojna", "yojana",
 ]
 
 SKIP_LINK_DOMAINS = [
@@ -136,7 +137,6 @@ def fetch_page_data(url):
             if source_domain in h_low or any(skip in h_low for skip in SKIP_LINK_DOMAINS):
                 continue
 
-            # Table row ka label bhi uthayein agar button par sirf "Click Here" likha ho
             label = text
             if len(label) < 4 or "click here" in label.lower():
                 parent_tr = a.find_parent("tr")
@@ -154,11 +154,51 @@ def fetch_page_data(url):
         return "", []
 
 
+def load_logo_data_uri():
+    for fname in LOGO_FILES:
+        if os.path.exists(fname):
+            mime = "image/png" if fname.endswith(".png") else "image/jpeg"
+            with open(fname, "rb") as f:
+                b64 = base64.b64encode(f.read()).decode("ascii")
+            return f"data:{mime};base64,{b64}"
+    return None
+
+
+def clean_banner_text(text, max_chars):
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    if len(text) <= max_chars:
+        return text
+    words = text.split(" ")
+    out = ""
+    for w in words:
+        if len(out) + len(w) + (1 if out else 0) <= max_chars:
+            out = f"{out} {w}".strip()
+        else:
+            break
+    return out or text[:max_chars]
+
+
 def build_post_banner_html(banner_info, alt_text):
-    line1 = escape(str(banner_info.get("line1", "SARKARI NAUKRI 2026"))[:32])
-    line2 = escape(str(banner_info.get("line2", "नई भर्ती अपडेट"))[:34])
-    highlight = escape(str(banner_info.get("highlight", "ऑनलाइन आवेदन"))[:28])
-    bottom_date = escape(str(banner_info.get("bottom_date", "आवेदन प्रक्रिया शुरू"))[:38])
+    line1 = escape(clean_banner_text(banner_info.get("line1", "SARKARI NAUKRI 2026"), 28))
+    line2 = escape(clean_banner_text(banner_info.get("line2", "नई भर्ती अपडेट"), 32))
+    highlight = escape(clean_banner_text(banner_info.get("highlight", "ऑनलाइन आवेदन"), 26))
+    bottom_date = escape(clean_banner_text(banner_info.get("bottom_date", "आवेदन प्रक्रिया शुरू"), 36))
+
+    f1 = 62 if len(line1) <= 20 else 50
+    f2 = 52 if len(line2) <= 22 else 42
+    f3 = 58 if len(highlight) <= 20 else 46
+
+    logo_uri = load_logo_data_uri()
+    if logo_uri:
+        logo_svg = f'''
+  <clipPath id="logoClip"><circle cx="115" cy="92" r="46"/></clipPath>
+  <circle cx="115" cy="92" r="49" fill="#facc15"/>
+  <image href="{logo_uri}" x="69" y="46" width="92" height="92" clip-path="url(#logoClip)" preserveAspectRatio="xMidYMid slice"/>'''
+    else:
+        logo_svg = '''
+  <circle cx="115" cy="92" r="44" fill="#091512" stroke="#facc15" stroke-width="4"/>
+  <text x="115" y="88" text-anchor="middle" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="900">FAST</text>
+  <text x="115" y="108" text-anchor="middle" fill="#facc15" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="800">UPDATE</text>'''
 
     svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630">
   <defs>
@@ -176,13 +216,11 @@ def build_post_banner_html(banner_info, alt_text):
   <circle cx="180" cy="260" r="240" fill="#ffffff" fill-opacity="0.04"/>
   <circle cx="1100" cy="120" r="180" fill="#facc15" fill-opacity="0.06"/>
   <rect x="0" y="0" width="18" height="630" fill="url(#accent)"/>
-  <circle cx="115" cy="92" r="42" fill="#091512" stroke="#facc15" stroke-width="4"/>
-  <text x="115" y="88" text-anchor="middle" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="900">FAST</text>
-  <text x="115" y="108" text-anchor="middle" fill="#facc15" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="800">UPDATE</text>
-  <text x="180" y="102" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif" font-size="38" font-weight="800">Fast Update <tspan fill="#facc15">by Shivam</tspan></text>
-  <text x="80" y="245" fill="#ffffff" font-family="Segoe UI, Noto Sans Devanagari, Arial, sans-serif" font-size="68" font-weight="900">{line1}</text>
-  <text x="80" y="340" fill="#f1f5f9" font-family="Noto Sans Devanagari, Segoe UI, Arial, sans-serif" font-size="56" font-weight="800">{line2}</text>
-  <text x="80" y="445" fill="#facc15" font-family="Noto Sans Devanagari, Segoe UI, Arial, sans-serif" font-size="64" font-weight="900">{highlight}</text>
+  {logo_svg}
+  <text x="185" y="104" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif" font-size="38" font-weight="800">Fast Update <tspan fill="#facc15">by Shivam</tspan></text>
+  <text x="80" y="245" fill="#ffffff" font-family="Segoe UI, Noto Sans Devanagari, Arial, sans-serif" font-size="{f1}" font-weight="900">{line1}</text>
+  <text x="80" y="335" fill="#f1f5f9" font-family="Noto Sans Devanagari, Segoe UI, Arial, sans-serif" font-size="{f2}" font-weight="800">{line2}</text>
+  <text x="80" y="438" fill="#facc15" font-family="Noto Sans Devanagari, Segoe UI, Arial, sans-serif" font-size="{f3}" font-weight="900">{highlight}</text>
   <rect x="0" y="510" width="1200" height="5" fill="url(#accent)"/>
   <rect x="0" y="515" width="1200" height="115" fill="#091916"/>
   <text x="65" y="585" fill="#ffffff" font-family="Noto Sans Devanagari, Segoe UI, Arial, sans-serif" font-size="34" font-weight="700">{bottom_date}</text>
@@ -191,12 +229,25 @@ def build_post_banner_html(banner_info, alt_text):
 
     b64_svg = base64.b64encode(svg.encode("utf-8")).decode("ascii")
     return (
-        f'<div style="text-align:center; margin:0 0 22px 0;">'
+        f'<div style="text-align:center; margin:24px 0;">'
         f'<img src="data:image/svg+xml;base64,{b64_svg}" alt="{escape(alt_text)}" '
         f'style="width:100%; max-width:820px; height:auto; border-radius:12px; '
         f'box-shadow:0 8px 20px rgba(0,0,0,0.18); display:block; margin:0 auto;" />'
         f'</div>'
     )
+
+
+def insert_banner_in_middle(html_content, banner_html):
+    if "<!--POST_BANNER-->" in html_content:
+        return html_content.replace("<!--POST_BANNER-->", banner_html, 1)
+    h2_matches = list(re.finditer(r"<h2\b", html_content, flags=re.IGNORECASE))
+    if len(h2_matches) >= 3:
+        pos = h2_matches[2].start()
+        return html_content[:pos] + banner_html + html_content[pos:]
+    elif len(h2_matches) >= 2:
+        pos = h2_matches[1].start()
+        return html_content[:pos] + banner_html + html_content[pos:]
+    return html_content + banner_html
 
 
 def get_blogger_access_token():
@@ -262,27 +313,36 @@ def main():
     article_prompt = f"""
     {master_rules}
 
-    CRITICAL QUALITY & DESIGN INSTRUCTIONS (MUST FOLLOW 100%):
+    CRITICAL QUALITY, SEO & DESIGN INSTRUCTIONS (MUST FOLLOW 100%):
     1. NO COMPETITOR NAMES: Yeh post sirf `https://fastupdatebyshivam.in` ke liye hai. Kisi bhi dusre portal (FreeJobAlert, SarkariResult, RojgarResult, etc.) ka naam ya link KAHIN BHI mat dalna.
-    2. LONG & DETAILED CONTENT (Minimum 1200+ words): Short summary bilkul mat likhna! Har section ko poori gehrai (detail) se likho:
-       - **Attractive Intro + Quick Highlights Card:** Department, Post Name, Total Vacancies, Qualification, Last Date, Job Location, Official Website.
-       - **Important Dates (Table):** Notification Date, Apply Start, Last Date, Fee Last Date, Correction Date, Exam/Admit Card Date.
-       - **Application Fee & Payment Mode (Detailed Table):** General, OBC, EWS, SC, ST, Female, PwBD sabki fee alag-alag + Payment Mode (UPI/Debit/Credit/Net Banking) + Refund rules (agar ho).
-       - **Age Limit & Age Relaxation (Detailed):** Minimum Age, Maximum Age, Cut-off Date, aur Category-wise relaxation (OBC 3 years, SC/ST 5 years, PwBD 10 years etc.).
-       - **Vacancy Details & Eligibility (Detailed Table):** Post-wise aur Category-wise posts + poori Educational Qualification, Experience, Physical Standard (agar lagu ho).
-       - **Salary, Pay Scale & Gross Salary Breakdown (VERY IMPORTANT):** Pay Level / Basic Pay ke sath DA, HRA, TA, Medical aur other allowances samjhao, aur estimated **Gross Salary** aur **In-Hand Salary** ka clear table/breakdown do.
-       - **Selection Process & Exam Pattern:** Har stage ko detail mein samjhao.
-       - **How to Apply Online (Step-by-Step):** 6-8 clear numbered steps.
-       - **ALL IMPORTANT LINKS TABLE (VERY IMPORTANT):** Sirf 2 buttons (Apply/Notification) par mat rukna! Niche diye gaye `Official Links Found on Page` mein jitne bhi kaam ke links mile hain (jaise Apply Online, New Registration, Candidate Login, Download Notification PDF, Syllabus, Exam Pattern, Admit Card, Result, Answer Key, Correction Link, Official Website), **UN SABHI KO** alag-alag rows aur stylish colorful buttons ke sath Important Links table mein lagao! Plus aakhiri row mein `Latest Sarkari Jobs Update` ka link `https://fastupdatebyshivam.in` lagao.
-       - **6 Detailed FAQs:** Har FAQ ko styled box mein likho + niche JSON-LD FAQ schema add karo.
-
-    3. ULTRA-PROFESSIONAL INLINE CSS DESIGN (Mobile Responsive):
+    2. FULL SEO OPTIMIZATION:
+       - Primary keyword (jaise Exam/Yojana Name + 2026 + Online Form/Notification/Apply Online) ko `post_title`, first paragraph (pehle 100 words), `<h2>` headings aur FAQs mein naturally include karo.
+       - Related Hindi + English LSI keywords (Eligibility, Last Date, Salary, Application Fee, Selection Process, Official Website) use karo.
+    3. LONG & DETAILED CONTENT (Minimum 1200+ words):
+       - **Clean Intro + Quick Highlights Table:** (Sabse upar koi dark-blue hero box mat lagao, taaki Blogger ka Table of Contents white-on-white na ho. Seedhe clean intro paragraph aur Highlights Table se shuru karo.)
+       - **Important Dates (Table)**
+       - **Application Fee & Payment Mode (Detailed Table)**
+       - **Age Limit & Age Relaxation (Detailed)**
+       - **Vacancy Details & Eligibility (Detailed Table)**
+       - **Salary, Pay Scale & Gross Salary Breakdown (Detailed Table):** Basic Pay, DA, HRA, TA, Gross Salary aur In-Hand Salary.
+       - **Selection Process & Exam Pattern**
+       - **How to Apply Online (Step-by-Step)**
+       - **IMPORTANT LINKS SECTION (BOLD, EYE-CATCHING & RESPONSIVE):**
+         Is pure section ko is bold spotlight box mein wrap karo:
+         `<div style="background: linear-gradient(135deg, #fffbeb 0%, #eff6ff 100%); border: 3px solid #1e3a8a; border-radius: 14px; padding: 18px; margin: 28px 0; box-shadow: 0 8px 24px rgba(30,58,138,0.18);">`
+         Andar bold heading do: `<h2 style="background: #1e3a8a; color: #facc15; padding: 12px 16px; border-radius: 8px; font-size: 20px; font-weight: 800; text-align: center; margin: 0 0 16px 0; letter-spacing: 0.5px;">🔗 Important Links (महत्वपूर्ण लिंक्स)</h2>`
+         Niche diye gaye `Official Links Found on Page` mein jitne bhi kaam ke links mile hain (Apply Online, Registration, Login, Notification PDF, Syllabus, Admit Card, Result, Official Website), **UN SABHI KO** alag-alag rows aur bade, bold, full-width responsive buttons ke sath lagao (`display:inline-block; min-width:160px; text-align:center; padding:10px 20px; border-radius:8px; font-weight:800; font-size:15px; color:#ffffff !important; text-decoration:none; box-shadow:0 3px 8px rgba(0,0,0,0.15);`). Last row mein `Latest Sarkari Jobs Update` -> `https://fastupdatebyshivam.in` lagao.
+       - **6 Detailed FAQs + JSON-LD FAQ Schema.**
+    4. FONT & STYLING (Standard 16px Post Font):
        - Main wrapper: `<div style="font-family: 'Noto Sans Devanagari', 'Segoe UI', Roboto, Arial, sans-serif; color: #1e293b; line-height: 1.75; font-size: 16px; max-width: 100%; margin: 0 auto;">`
-       - Section Headings (`<h2>`): `background: linear-gradient(90deg, #eff6ff 0%, #ffffff 100%); color: #1e3a8a; border-left: 5px solid #2563eb; padding: 10px 15px; border-radius: 6px; font-size: 20px; font-weight: 700; margin: 26px 0 14px 0;`
-       - Tables: Wrap every table in `<div style="overflow-x: auto; margin: 14px 0;">` with `<table style="width: 100%; border-collapse: collapse; border: 1px solid #cbd5e1; font-size: 15px; background: #ffffff;">`, header `th` with `background: #1e3a8a; color: #ffffff; padding: 11px; text-align: left; border: 1px solid #cbd5e1;`, and `td` with `padding: 10px 12px; border: 1px solid #cbd5e1;`.
-       - Buttons in Important Links: `display: inline-block; background: linear-gradient(135deg, #2563eb, #1d4ed8); color: #ffffff !important; padding: 8px 18px; border-radius: 25px; text-decoration: none; font-weight: 600; font-size: 14px;` (green `#16a34a` for Apply/Registration, red `#dc2626` for Notification/PDF, orange `#ea580c` for Admit Card/Result/Syllabus, purple `#7c3aed` for FastUpdate Home).
-       - Highlight/Alert Boxes: `background: #fefce8; border: 1px solid #fde047; border-left: 5px solid #eab308; padding: 14px; border-radius: 8px; margin: 16px 0;`
-       - FAQ Cards: `background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px; margin-bottom: 10px;`
+       - Section Headings (`<h2>`): `background: linear-gradient(90deg, #eff6ff 0%, #ffffff 100%); color: #1e3a8a; border-left: 5px solid #2563eb; padding: 10px 15px; border-radius: 6px; font-size: 20px; font-weight: 800; margin: 26px 0 14px 0;`
+       - Tables: Wrap every table in `<div style="overflow-x: auto; margin: 14px 0;">` with `<table style="width: 100%; border-collapse: collapse; border: 1px solid #cbd5e1; font-size: 15px; background: #ffffff;">`, header `th` (`background: #1e3a8a; color: #ffffff; padding: 11px; text-align: left; border: 1px solid #cbd5e1;`), and `td` (`padding: 10px 12px; border: 1px solid #cbd5e1;`).
+    5. BANNER TEXT DOUBLE-CHECK:
+       - `banner` ke 4 fields chhote, complete aur spelling-checked hon (koi shabd adhoora na ho):
+         * `line1`: Max 24 chars (English Exam/Yojana Name + Year)
+         * `line2`: Max 28 chars (Complete Hindi Name, bilkul mat katna)
+         * `highlight`: Max 22 chars (Total Posts ya Amount/Status)
+         * `bottom_date`: Max 30 chars (Short Apply/Last Date Hindi mein)
 
     Topic: {chosen['title']}
     Official Links Found on Page:
@@ -295,7 +355,7 @@ def main():
     Sirf ek valid JSON object return karo jisme yeh 4 keys hon (koi extra text ya markdown backticks nahi):
     1. "post_title": SEO optimized Hindi-English Post Title
     2. "labels": ["Latest Jobs" ya "Admit Card" ya "Result", "Sarkari Naukri"]
-    3. "banner": {{"line1": "Short English Exam Name & Year (e.g. MPPSC 2027)", "line2": "Short Hindi Exam/Post Name (e.g. राज्य सेवा परीक्षा)", "highlight": "Total Posts ya Status Hindi mein (e.g. 361 पद ya एडमिट कार्ड जारी)", "bottom_date": "Short Apply/Last Date Hindi mein (e.g. आवेदन 26 दिसंबर 2026 से)"}}
+    3. "banner": {{"line1": "...", "line2": "...", "highlight": "...", "bottom_date": "..."}}
     4. "html_content": Pura Blogger HTML code (single line mein, bina kisi newline ke, bina html/head/body/H1 tag ke).
     """
 
@@ -311,9 +371,19 @@ def main():
 
     post_data = extract_json(gen_res.text)
     banner_html = build_post_banner_html(post_data.get("banner", {}), post_data["post_title"])
-    clean_html = banner_html + re.sub(r"\s*\n\s*", "", post_data["html_content"]).strip()
 
-    result = post_to_blogger(post_data["post_title"], clean_html, post_data.get("labels", []))
+    # TOC visibility fix + Sirf TOC ka font size 18px
+    toc_fix_css = (
+        "<style>"
+        ".toc, #toc, .toc-wrap, .toc-box, [class*='toc'] { background: #f8fafc !important; color: #0f172a !important; border: 1px solid #cbd5e1 !important; border-radius: 10px !important; }"
+        ".toc a, #toc a, [class*='toc'] a, [class*='toc'] li, [class*='toc'] span, [class*='toc'] div { color: #1e293b !important; font-size: 18px !important; }"
+        "</style>"
+    )
+
+    clean_html = re.sub(r"\s*\n\s*", "", post_data["html_content"]).strip()
+    final_html = toc_fix_css + insert_banner_in_middle(clean_html, banner_html)
+
+    result = post_to_blogger(post_data["post_title"], final_html, post_data.get("labels", []))
     print(f"Blogger par save ho gaya! Post ID: {result.get('id')}")
 
     posted_urls.append(chosen["url"])
