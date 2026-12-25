@@ -23,7 +23,6 @@ SOURCE_URLS = [
 IS_DRAFT = True  # Direct publish ke liye False karein
 POSTED_FILE = "posted.json"
 PROMPT_FILE = "prompt.txt"
-LOGO_FILES = ["logo.jpg", "logo.png", "logo.jpeg"]
 MODEL_NAME = "gemini-3.5-flash-lite"
 
 # --- ENV VARIABLES ---
@@ -155,12 +154,20 @@ def fetch_page_data(url):
 
 
 def load_logo_data_uri():
-    for fname in LOGO_FILES:
-        if os.path.exists(fname):
-            mime = "image/png" if fname.endswith(".png") else "image/jpeg"
-            with open(fname, "rb") as f:
-                b64 = base64.b64encode(f.read()).decode("ascii")
-            return f"data:{mime};base64,{b64}"
+    # Repo ke root mein logo.jpg/png ya koi bhi image file auto-detect karein
+    files = os.listdir(".")
+    img_files = [f for f in files if f.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))]
+    # Pehle 'logo' naam wali file ko priority dein
+    img_files.sort(key=lambda x: (0 if "logo" in x.lower() else 1, x.lower()))
+    if img_files:
+        fname = img_files[0]
+        ext = fname.lower().rsplit(".", 1)[-1]
+        mime = "image/png" if ext == "png" else ("image/webp" if ext == "webp" else "image/jpeg")
+        with open(fname, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode("ascii")
+        print(f"Logo loaded successfully: {fname}")
+        return f"data:{mime};base64,{b64}"
+    print("WARNING: Repo mein koi bhi logo image file (.jpg/.png) nahi mili!")
     return None
 
 
@@ -191,16 +198,15 @@ def build_post_banner_html(banner_info, alt_text):
     logo_uri = load_logo_data_uri()
     if logo_uri:
         logo_svg = f'''
-  <clipPath id="logoClip"><circle cx="115" cy="92" r="46"/></clipPath>
   <circle cx="115" cy="92" r="49" fill="#facc15"/>
-  <image href="{logo_uri}" x="69" y="46" width="92" height="92" clip-path="url(#logoClip)" preserveAspectRatio="xMidYMid slice"/>'''
+  <image href="{logo_uri}" xlink:href="{logo_uri}" x="69" y="46" width="92" height="92" clip-path="url(#logoClip)" preserveAspectRatio="xMidYMid slice"/>'''
     else:
         logo_svg = '''
   <circle cx="115" cy="92" r="44" fill="#091512" stroke="#facc15" stroke-width="4"/>
   <text x="115" y="88" text-anchor="middle" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="900">FAST</text>
   <text x="115" y="108" text-anchor="middle" fill="#facc15" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="800">UPDATE</text>'''
 
-    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630">
+    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1200 630" width="1200" height="630">
   <defs>
     <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#0f2924"/>
@@ -211,6 +217,7 @@ def build_post_banner_html(banner_info, alt_text):
       <stop offset="0%" stop-color="#facc15"/>
       <stop offset="100%" stop-color="#eab308"/>
     </linearGradient>
+    <clipPath id="logoClip"><circle cx="115" cy="92" r="46"/></clipPath>
   </defs>
   <rect width="1200" height="630" fill="url(#bg)"/>
   <circle cx="180" cy="260" r="240" fill="#ffffff" fill-opacity="0.04"/>
