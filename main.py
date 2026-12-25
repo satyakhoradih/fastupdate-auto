@@ -5,7 +5,6 @@ from urllib.parse import urljoin
 import requests
 from bs4 import BeautifulSoup
 from google import genai
-from google.genai import types
 
 # --- SETTINGS ---
 SOURCE_URLS = [
@@ -17,11 +16,11 @@ SOURCE_URLS = [
     "https://officialsarkariresult.com/",
     "https://allgovernmentjobs.in/",
     "https://jobsarkari.com/",
-    
 ]
 IS_DRAFT = True  # Direct publish ke liye False karein
 POSTED_FILE = "posted.json"
 PROMPT_FILE = "prompt.txt"
+MODEL_NAME = "gemini-3.5-flash-lite"
 
 # --- ENV VARIABLES ---
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
@@ -29,6 +28,11 @@ BLOG_ID = os.environ["BLOGGER_BLOG_ID"]
 CLIENT_ID = os.environ["BLOGGER_CLIENT_ID"]
 CLIENT_SECRET = os.environ["BLOGGER_CLIENT_SECRET"]
 REFRESH_TOKEN = os.environ["BLOGGER_REFRESH_TOKEN"]
+
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "Accept-Language": "en-US,en;q=0.9",
+}
 
 
 def load_posted():
@@ -43,16 +47,11 @@ def save_posted(posted_list):
         json.dump(posted_list[-500:], f, indent=2)
 
 
-def fetch_new_links(posted_urls):
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        "Accept-Language": "en-US,en;q=0.9",
-    }
-    new_items = []
-    seen = set()
+def fetch_first_new_link(posted_urls):
+    keywords = ["recruitment", "vacancy", "admit", "result", "apply", "online", "form", "exam", "notification", "2026", "2027"]
     for url in SOURCE_URLS:
         try:
-            res = requests.get(url, headers=headers, timeout=15)
+            res = requests.get(url, headers=HEADERS, timeout=15)
             print(f"Scanned {url} -> Status: {res.status_code}")
             if res.status_code != 200:
                 continue
@@ -60,17 +59,30 @@ def fetch_new_links(posted_urls):
             for a in soup.find_all("a", href=True):
                 title = a.get_text(" ", strip=True)
                 full_url = urljoin(url, a["href"])
+                t_low = title.lower()
                 if (
-                    len(title) > 15
+                    len(title) > 20
                     and full_url.startswith("http")
                     and full_url not in posted_urls
-                    and full_url not in seen
+                    and any(k in t_low for k in keywords)
                 ):
-                    seen.add(full_url)
-                    new_items.append({"title": title, "url": full_url})
+                    return {"title": title, "url": full_url}
         except Exception as e:
             print(f"Error scanning {url}: {e}")
-    return new_items[:40]
+    return None
+
+
+def fetch_page_text(url):
+    try:
+        res = requests.get(url, headers=HEADERS, timeout=15)
+        soup = BeautifulSoup(res.text, "html.parser")
+        for tag in soup(["script", "style", "nav", "footer", "header"]):
+            tag.decompose()
+        text = soup.get_text(" ", strip=True)
+        return text[:6000]
+    except Exception as e:
+        print(f"Page read error: {e}")
+        return ""
 
 
 def get_blogger_access_token():
@@ -116,35 +128,13 @@ def extract_json(text):
 
 def main():
     posted_urls = load_posted()
-    candidates = fetch_new_links(posted_urls)
-    client = genai.Client(api_key=GEMINI_API_KEY)
-
-    if candidates:
-        pick_prompt = f"""
-        Niche diye gaye latest sarkari job/admit card/result links mein se SIRF 1 sabse zyada searchable aur high-demand update chuno (jaise SSC, Railway, UP Police, UPSSSC, Banking, Board Result/Admit Card).
-        Sirf valid JSON return karo: {{"title": "...", "url": "..."}}
-        Links: {json.dumps(candidates, ensure_ascii=False)}
-        """
-        pick_res = client.models.generate_content(
-            model="gemini-3.5-flash-lite",
-            contents=pick_prompt,
-            config=types.GenerateContentConfig(response_mime_type="application/json"),
-        )
-        chosen = extract_json(pick_res.text)
-    else:
-        print("Direct scraping se link nahi mila, Gemini Search se latest update khoj rahe hain...")
-        search_prompt = f"""
-        Aaj ki sabse latest aur sabse zyada searchable Indian Sarkari Naukri, Admit Card ya Result update khojo jo in URLs/topics mein pehle se na ho: {json.dumps(posted_urls[-20:], ensure_ascii=False)}.
-        Sirf valid JSON return karo: {{"title": "...", "url": "official ya reliable source URL"}}
-        """
-        pick_res = client.models.generate_content(
-            model="gemini-3.5-flash-lite",
-            contents=search_prompt,
-            config=types.GenerateContentConfig(tools=[{"google_search": {}}]),
-        )
-        chosen = extract_json(pick_res.text)
+    chosen = fetch_first_new_link(posted_urls)
+    if not chosen:
+        print("Koi naya update nahi mila.")
+        return
 
     print(f"Selected topic: {chosen['title']} -> {chosen['url']}")
+    page_text = fetch_page_text(chosen["url"])
 
     with open(PROMPT_FILE, "r", encoding="utf-8") as f:
         master_rules = f.read()
@@ -152,8 +142,10 @@ def main():
     article_prompt = f"""
     {master_rules}
 
-    Source Link: {chosen['url']}
     Topic: {chosen['title']}
+    Source Link: {chosen['url']}
+    Source Page Content:
+    {page_text}
 
     IMPORTANT OUTPUT FORMAT:
     Sirf ek valid JSON object return karo jisme yeh 3 keys hon (koi extra text ya markdown backticks nahi):
@@ -161,10 +153,11 @@ def main():
     2. "labels": ["Latest Jobs" ya "Admit Card" ya "Result", "Sarkari Naukri"]
     3. "html_content": Pura Blogger HTML code (single line mein, bina kisi newline ya empty line ke, bina html/head/body/H1 tag ke).
     """
+
+    client = genai.Client(api_key=GEMINI_API_KEY)
     gen_res = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
+        model=MODEL_NAME,
         contents=article_prompt,
-        config=types.GenerateContentConfig(tools=[{"google_search": {}}]),
     )
 
     post_data = extract_json(gen_res.text)
