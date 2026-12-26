@@ -84,23 +84,34 @@ STOP_WORDS = {
 }
 
 
-def generate_with_retry(client, model, contents, config, max_retries=3, wait_seconds=120):
-    """Gemini API call ko Auto-Retry (2 minute wait) ke saath chalata hai."""
-    for attempt in range(1, max_retries + 1):
-        try:
-            return client.models.generate_content(
-                model=model,
-                contents=contents,
-                config=config,
-            )
-        except Exception as e:
-            print(f"⚠️ Gemini API Error (Attempt {attempt}/{max_retries}): {e}")
-            if attempt < max_retries:
-                print(f"⏳ Server busy hai — {wait_seconds} seconds (2 minutes) wait karke retry kar rahe hain...")
-                time.sleep(wait_seconds)
-            else:
-                raise
+FALLBACK_MODELS = [
+    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
+]
 
+def generate_with_retry(client, model, contents, config, max_retries=2, wait_seconds=30):
+    """Agar main model busy (503) ho, to backup models par automatically switch karta hai."""
+    models_to_try = [model] + [m for m in FALLBACK_MODELS if m != model]
+    last_error = None
+
+    for current_model in models_to_try:
+        for attempt in range(1, max_retries + 1):
+            try:
+                print(f"🤖 Trying model: {current_model} (Attempt {attempt}/{max_retries})")
+                return client.models.generate_content(
+                    model=current_model,
+                    contents=contents,
+                    config=config,
+                )
+            except Exception as e:
+                last_error = e
+                print(f"⚠️ {current_model} Error: {e}")
+                if attempt < max_retries:
+                    time.sleep(wait_seconds)
+        print(f"🔄 Switching from {current_model} to next backup model...")
+
+    raise last_error
 
 def load_posted():
     if os.path.exists(POSTED_FILE):
