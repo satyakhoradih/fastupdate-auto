@@ -20,7 +20,7 @@ SOURCE_URLS = [
     "https://allgovernmentjobs.in/",
     "https://jobsarkari.com/",
 ]
-IS_DRAFT = False  # Direct publish ke liye False karein
+IS_DRAFT = False  # Live publish + Telegram share ke liye False rakhein (Draft ke liye True)
 POSTED_FILE = "posted.json"
 PROMPT_FILE = "prompt.txt"
 MODEL_NAME = "gemini-3.5-flash-lite"
@@ -31,6 +31,8 @@ BLOG_ID = os.environ["BLOGGER_BLOG_ID"]
 CLIENT_ID = os.environ["BLOGGER_CLIENT_ID"]
 CLIENT_SECRET = os.environ["BLOGGER_CLIENT_SECRET"]
 REFRESH_TOKEN = os.environ["BLOGGER_REFRESH_TOKEN"]
+TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "@FastUpdateByShivam").strip()
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -154,10 +156,8 @@ def fetch_page_data(url):
 
 
 def load_logo_data_uri():
-    # Repo ke root mein logo.jpg/png ya koi bhi image file auto-detect karein
     files = os.listdir(".")
     img_files = [f for f in files if f.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))]
-    # Pehle 'logo' naam wali file ko priority dein
     img_files.sort(key=lambda x: (0 if "logo" in x.lower() else 1, x.lower()))
     if img_files:
         fname = img_files[0]
@@ -290,6 +290,44 @@ def post_to_blogger(title, html_content, labels):
     return res.json()
 
 
+def send_to_telegram(title, post_url, banner_info):
+    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+        print("Telegram credentials missing, skipping Telegram share.")
+        return
+    if IS_DRAFT or not post_url:
+        print("Post Draft mein hai, isliye Telegram par share nahi kiya.")
+        return
+
+    highlight = banner_info.get("highlight", "नया सरकारी अपडेट")
+    bottom_date = banner_info.get("bottom_date", "पूरी जानकारी और लिंक नीचे देखें")
+
+    msg = (
+        f"🚨 <b>{escape(title)}</b>\n\n"
+        f"📌 <b>मुख्य अपडेट:</b> {escape(str(highlight))}\n"
+        f"📅 <b>तिथि:</b> {escape(str(bottom_date))}\n\n"
+        f"👉 <b>पूरी जानकारी और Apply Link:</b>\n{post_url}\n\n"
+        f"📢 जुड़ें: @FastUpdateByShivam | 🌐 fastupdatebyshivam.in"
+    )
+    try:
+        tg_url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+        res = requests.post(
+            tg_url,
+            json={
+                "chat_id": TELEGRAM_CHAT_ID,
+                "text": msg,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": False,
+            },
+            timeout=15,
+        )
+        if res.status_code == 200:
+            print("Telegram par successfully share ho gaya!")
+        else:
+            print(f"Telegram share error: {res.status_code} -> {res.text}")
+    except Exception as e:
+        print(f"Telegram exception: {e}")
+
+
 def extract_json(text):
     text = text.strip()
     match = re.search(r"\{.*\}", text, re.DOTALL)
@@ -341,9 +379,9 @@ def main():
          Iske andar STRICTLY ek **2-column HTML Table** banao (`<div style="overflow-x:auto;"><table style="width:100%; border-collapse:collapse; background:#ffffff; border:1px solid #cbd5e1;">`):
          * **Table Header:** Left `<th>` = `विवरण (Important Link Name)` (`width:60%`), Right `<th>` = `क्लिक करें (Action)` (`width:40%; text-align:center;`).
          * **Har Row (`<tr>`):**
-           - **Left Column (`<td style="padding:12px 14px; border:1px solid #cbd5e1; font-weight:700; color:#0f172a; font-size:15px;">`):** Yahan link ka naam likho (jaise: Apply Online, Download Notification PDF, Corrigendum Notice, Official Website, etc.).
+           - **Left Column (`<td style="padding:12px 14px; border:1px solid #cbd5e1; font-weight:700; color:#0f172a; font-size:15px;">`):** Yahan link ka naam likho.
            - **Right Column (`<td style="padding:10px 12px; border:1px solid #cbd5e1; text-align:center;">`):** Yahan clickable button lagao (`<a href="URL" target="_blank" rel="noopener noreferrer" style="display:inline-block; min-width:130px; text-align:center; padding:8px 16px; border-radius:6px; font-weight:700; font-size:14px; color:#ffffff !important; text-decoration:none; background:#16a34a; box-shadow:0 2px 6px rgba(0,0,0,0.15);">Click Here</a>`).
-           - Alag-alag rows ke buttons ke liye alag bright colors use karo (Apply/Registration ke liye `#16a34a`, Notification/PDF ke liye `#dc2626`, Notice/Admit Card/Result ke liye `#2563eb`, Official Website ke liye `#7c3aed`, FastUpdate Home ke liye `#ea580c`).
+           - Alag-alag rows ke buttons ke liye alag bright colors use karo (`#16a34a`, `#dc2626`, `#2563eb`, `#7c3aed`, `#ea580c`).
          * Niche diye gaye `Official Links Found on Page` mein jitne bhi kaam ke links mile hain, **UN SABHI KO** is 2-column table mein alag-alag row mein lagao, aur aakhiri row mein Left = `Latest Sarkari Jobs Update` aur Right = `Click Here` (`https://fastupdatebyshivam.in`) lagao.
        - **6 Detailed FAQs + JSON-LD FAQ Schema.**
     4. FONT & STYLING (Standard 16px Post Font):
@@ -352,10 +390,10 @@ def main():
        - Tables: Wrap every table in `<div style="overflow-x: auto; margin: 14px 0;">` with `<table style="width: 100%; border-collapse: collapse; border: 1px solid #cbd5e1; font-size: 15px; background: #ffffff;">`, header `th` (`background: #1e3a8a; color: #ffffff; padding: 11px; text-align: left; border: 1px solid #cbd5e1;`), and `td` (`padding: 10px 12px; border: 1px solid #cbd5e1;`).
     5. BANNER TEXT DOUBLE-CHECK:
        - `banner` ke 4 fields chhote, complete aur spelling-checked hon (koi shabd adhoora na ho):
-         * `line1`: Max 24 chars (English Exam/Yojana Name + Year)
-         * `line2`: Max 28 chars (Complete Hindi Name, bilkul mat katna)
-         * `highlight`: Max 22 chars (Total Posts ya Amount/Status)
-         * `bottom_date`: Max 30 chars (Short Apply/Last Date Hindi mein)
+         * `line1`: Max 24 chars
+         * `line2`: Max 28 chars
+         * `highlight`: Max 22 chars
+         * `bottom_date`: Max 30 chars
 
     Topic: {chosen['title']}
     Official Links Found on Page:
@@ -383,9 +421,9 @@ def main():
     )
 
     post_data = extract_json(gen_res.text)
-    banner_html = build_post_banner_html(post_data.get("banner", {}), post_data["post_title"])
+    banner_info = post_data.get("banner", {})
+    banner_html = build_post_banner_html(banner_info, post_data["post_title"])
 
-    # TOC visibility fix + Sirf TOC ka font size 18px
     toc_fix_css = (
         "<style>"
         ".toc, #toc, .toc-wrap, .toc-box, [class*='toc'] { background: #f8fafc !important; color: #0f172a !important; border: 1px solid #cbd5e1 !important; border-radius: 10px !important; }"
@@ -397,7 +435,11 @@ def main():
     final_html = toc_fix_css + insert_banner_in_middle(clean_html, banner_html)
 
     result = post_to_blogger(post_data["post_title"], final_html, post_data.get("labels", []))
-    print(f"Blogger par save ho gaya! Post ID: {result.get('id')}")
+    post_url = result.get("url", "")
+    print(f"Blogger par save ho gaya! Post ID: {result.get('id')} | URL: {post_url}")
+
+    # Telegram Channel par auto share
+    send_to_telegram(post_data["post_title"], post_url, banner_info)
 
     posted_urls.append(chosen["url"])
     save_posted(posted_urls)
