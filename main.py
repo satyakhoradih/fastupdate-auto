@@ -2,6 +2,7 @@ import os
 import json
 import time
 import requests
+from urllib.parse import urlparse
 from bs4 import BeautifulSoup
 
 # --- Environment Variables (GitHub Secrets) ---
@@ -20,13 +21,14 @@ G_GEMINI = ".".join(["generativelanguage", "googleapis", "com"])
 G_INDEX = ".".join(["indexing", "googleapis", "com"])
 TG_API = ".".join(["api", "telegram", "org"])
 TG_CH = H + ".".join(["t", "me"]) + "/FastUpdateByShivam"
+MY_SITE = H + ".".join(["www", "fastupdatebyshivam", "in"])
 
 SOURCES = [
     H + ".".join(["www", "sarkariresult", "com"]) + "/",
-    H + ".".join(["www", "freejobalert", "com"]) + "/",
     H + ".".join(["www", "rojgarresult", "com"]) + "/",
     H + ".".join(["sarkarijobfind", "com"]) + "/",
-    H + ".".join(["www", "allgovernmentjobs", "in"]) + "/"
+    H + ".".join(["www", "allgovernmentjobs", "in"]) + "/",
+    H + ".".join(["www", "freejobalert", "com"]) + "/"
 ]
 
 HEADERS = {
@@ -35,7 +37,6 @@ HEADERS = {
 
 
 def get_google_access_token():
-    """OAuth Refresh Token से नया Access Token (Blogger + Indexing दोनों के लिए) प्राप्त करता है।"""
     url = f"{H}{G_OAUTH}/token"
     payload = {
         "client_id": BLOGGER_CLIENT_ID,
@@ -49,7 +50,6 @@ def get_google_access_token():
 
 
 def get_existing_titles(access_token):
-    """डुप्लीकेट पोस्ट से बचने के लिए ब्लॉग के हालिया टाइटल्स लाता है।"""
     url = f"{H}{G_API}/blogger/v3/blogs/{BLOGGER_BLOG_ID}/posts?maxResults=50&fields=items(title)"
     headers = {"Authorization": f"Bearer {access_token}"}
     resp = requests.get(url, headers=headers, timeout=20)
@@ -60,45 +60,74 @@ def get_existing_titles(access_token):
 
 
 def fetch_latest_notification(existing_titles):
-    """सोर्स वेबसाइट्स से नई सरकारी नौकरी/रिजल्ट/एडमिट कार्ड अपडेट निकालता है।"""
-    ignore_words = ["android app", "ios app", "whatsapp", "telegram", "youtube", "privacy", "contact", "disclaimer", "home"]
-    keywords = ["online form", "recruitment", "vacancy", "admit card", "result", "bharti", "answer key"]
+    """सिर्फ़ असली भर्ती/एडमिट कार्ड/रिजल्ट का पोस्ट लिंक निकालता है (होमपेज या पोर्टल नाम इग्नोर करता है)।"""
+    banned_words = [
+        "freejobalert", "sarkariresult", "sarkari result", "rojgarresult",
+        "sarkarijobfind", "allgovernmentjobs", "android app", "ios app",
+        "whatsapp", "telegram", "youtube", "privacy", "contact", "disclaimer",
+        "government jobs |", "latest jobs |", "home", "about us", "syllabus"
+    ]
+    keywords = ["online form", "recruitment", "vacancy", "admit card", "result", "bharti", "answer key", "exam"]
 
     for src in SOURCES:
         try:
             r = requests.get(src, headers=HEADERS, timeout=15)
             soup = BeautifulSoup(r.text, "html.parser")
             for a in soup.find_all("a", href=True):
-                title = a.get_text(strip=True)
-                href = a["href"]
+                title = " ".join(a.get_text(strip=True).split())
+                href = a["href"].strip()
                 t_low = title.lower()
-                if len(title) > 25 and href.startswith("http"):
-                    if any(ig in t_low for ig in ignore_words):
-                        continue
-                    if any(k in t_low for k in keywords):
-                        if not any(t_low[:25] in ex for ex in existing_titles):
-                            return title, href
+
+                if not href.startswith("http") or len(title) < 22 or len(title) > 130:
+                    continue
+
+                # होमपेज या कैटेगरी पेज को बाहर करें
+                parsed = urlparse(href)
+                path = parsed.path.strip("/")
+                if len(path) < 10 or href.rstrip("/") == src.rstrip("/"):
+                    continue
+
+                if any(b in t_low for b in banned_words):
+                    continue
+
+                if any(k in t_low for k in keywords):
+                    if not any(t_low[:22] in ex for ex in existing_titles):
+                        return title, href
         except Exception as e:
             print(f"Source error ({src}): {e}")
     return None, None
 
 
 def scrape_details(url):
-    """नोटिफिकेशन पेज का मुख्य टेक्स्ट निकालता है।"""
+    """नोटिफिकेशन पेज का टेक्स्ट और अंदर मौजूद असली ऑफिशियल सरकारी लिंक निकालता है।"""
     try:
         r = requests.get(url, headers=HEADERS, timeout=15)
         soup = BeautifulSoup(r.text, "html.parser")
+
+        # असली ऑफिशियल लिंक (.gov.in, .nic.in, .org.in, .ac.in, .pdf) निकालें
+        official_links = []
+        skip_domains = ["sarkariresult", "freejobalert", "rojgarresult", "sarkarijobfind", "allgovernmentjobs", "t.me", "whatsapp", "youtube", "facebook", "twitter", "instagram"]
+        for a in soup.find_all("a", href=True):
+            h = a["href"].strip()
+            txt = a.get_text(strip=True)
+            if h.startswith("http") and not any(sd in h.lower() for sd in skip_domains):
+                if any(ext in h.lower() for ext in [".gov.", ".nic.", ".org.", ".ac.", ".pdf", "apply", "reg", "exam", "admit"]):
+                    official_links.append(f"{txt}: {h}")
+            if len(official_links) >= 5:
+                break
+
         for tag in soup(["script", "style", "nav", "footer", "header"]):
             tag.decompose()
-        return soup.get_text(separator="\n", strip=True)[:6000]
+        raw_text = soup.get_text(separator="\n", strip=True)[:5500]
+        return raw_text, official_links
     except Exception as e:
         print(f"Scrape error: {e}")
-        return ""
+        return "", []
 
 
-def generate_seo_post(topic, raw_text, source_url):
-    """Gemini API से SEO-स्ट्रक्चर्ड HTML पोस्ट जनरेट करता है।"""
+def generate_seo_post(topic, raw_text, official_links):
     gemini_url = f"{H}{G_GEMINI}/v1beta/models/gemini-3.5-flash-lite:generateContent?key={GEMINI_API_KEY}"
+    links_str = "\n".join(official_links) if official_links else f"Official Website: {MY_SITE}"
 
     svg_banner = """
     <div style="text-align:center;margin:20px 0;">
@@ -112,23 +141,29 @@ def generate_seo_post(topic, raw_text, source_url):
     """
 
     prompt = f"""
-    आप FastUpdateByShivam के लिए एक अनुभवी हिंदी-अंग्रेज़ी (Hinglish) सरकारी नौकरी राइटर हैं।
-    नीचे दी गई जानकारी के आधार पर एक क्लीन, SEO-फ्रेंडली HTML आर्टिकल लिखें:
+    आप FastUpdateByShivam ({MY_SITE}) के लिए एक अनुभवी हिंदी-अंग्रेज़ी (Hinglish) सरकारी नौकरी राइटर हैं।
+    नीचे दी गई भर्ती/अपडेट की जानकारी के आधार पर एक क्लीन, SEO-फ्रेंडली HTML आर्टिकल लिखें।
 
     टॉपिक: {topic}
     सोर्स डेटा: {raw_text}
+    ऑफिशियल लिंक्स:
+    {links_str}
 
-    नियम और सटीक क्रम (सख्ती से पालन करें):
-    1. केवल HTML बॉडी कंटेंट दें (कोई ```html या markdown टैग न लगाएँ)।
-    2. पूरे पोस्ट का बेस फॉन्ट साइज 16px (`style="font-size:16px;line-height:1.7;"`) रखें।
-    3. आर्टिकल का क्रम बिल्कुल यही होना चाहिए:
-       - **पहला सेक्शन (परिचय / Intro):** जॉब/अपडेट के बारे में 2–3 लाइन का संक्षिप्त और आकर्षक परिचय।
-       - **दूसरा सेक्शन (Table of Contents - TOC):** परिचय (Intro) के ठीक तुरंत बाद एक क्लीन TOC बॉक्स बनाएँ। इसमें `#highlights`, `#dates`, `#fees`, `#eligibility`, `#links` के सही एंकर लिंक हों।
-       - **तीसरा सेक्शन (Highlights Table):** TOC बॉक्स के ठीक नीचे `id="highlights"` हेडिंग के साथ मुख्य जानकारी की एक रिस्पॉन्सिव Highlights टेबल बनाएँ (भर्ती बोर्ड, पद का नाम, कुल पद, आवेदन मोड, आधिकारिक वेबसाइट आदि)।
+    सख्त नियम (इनका पालन अनिवार्य है):
+    1. आर्टिकल में कहीं भी FreeJobAlert, SarkariResult, RojgarResult या किसी अन्य जॉब पोर्टल का नाम या लिंक बिल्कुल न लिखें। केवल आधिकारिक विभाग और FastUpdateByShivam का नाम लिखें।
+    2. केवल HTML बॉडी कंटेंट दें (कोई ```html या markdown टैग न लगाएँ)।
+    3. पूरे पोस्ट का बेस फॉन्ट साइज 16px (`style="font-size:16px;line-height:1.7;"`) रखें।
+    4. सभी HTML टेबल 100% मोबाइल-रिस्पॉन्सिव होनी चाहिए ताकि दाईं तरफ़ से बिल्कुल न कटें। हर `<table>` टैग में यही स्टाइल लगाएँ:
+       `style="width:100%;border-collapse:collapse;table-layout:fixed;word-wrap:break-word;font-size:15px;margin:15px 0;"`
+       और हर `<th>` / `<td>` में `style="padding:10px;border:1px solid #ddd;word-break:break-word;"` लगाएँ।
+    5. आर्टिकल का क्रम बिल्कुल यही होना चाहिए:
+       - **पहला सेक्शन (परिचय / Intro):** इस भर्ती/एडमिट कार्ड/रिजल्ट के बारे में 2–3 लाइन का संक्षिप्त परिचय।
+       - **दूसरा सेक्शन (Table of Contents - TOC):** परिचय (Intro) के ठीक तुरंत बाद एक क्लीन TOC बॉक्स बनाएँ (`#highlights`, `#dates`, `#fees`, `#eligibility`, `#links`)।
+       - **तीसरा सेक्शन (Highlights Table):** TOC बॉक्स के ठीक नीचे `id="highlights"` हेडिंग के साथ मुख्य जानकारी की 2-कॉलम Highlights टेबल बनाएँ।
        - **चौथा सेक्शन (विस्तृत जानकारी):** Important Dates (`id="dates"`), Application Fee (`id="fees"`), और Eligibility/Vacancy Details (`id="eligibility"`)।
-       - **मिडल बैनर:** विस्तृत जानकारी के बीच में यह मिडल बैनर जरूर शामिल करें: {svg_banner}
-       - **आखिरी सेक्शन (Important Links):** सबसे नीचे `id="links"` हेडिंग के साथ 2-कॉलम की रिस्पॉन्सिव HTML टेबल बनाएँ (Column 1: Action, Column 2: Click Here लिंक — सोर्स लिंक: {source_url} और Telegram: {TG_CH})।
-    4. JSON में आउटपुट दें: {{"title": "SEO Title", "labels": ["Latest Job", "Sarkari Result"], "html": "Full HTML content", "summary": "2-line Hindi summary for Telegram"}}
+       - **मिडल बैनर:** विस्तृत जानकारी के बीच में यह मिडल बैनर शामिल करें: {svg_banner}
+       - **आखिरी सेक्शन (Important Links):** सबसे नीचे `id="links"` हेडिंग के साथ 2-कॉलम की टेबल बनाएँ (Column 1: 60% width, Column 2: 40% width)। इसमें ऊपर दिए गए ऑफिशियल लिंक्स, Official Website, और Telegram ({TG_CH}) का लिंक दें।
+    6. JSON में आउटपुट दें: {{"title": "SEO Title", "labels": ["Latest Job"], "html": "Full HTML content", "summary": "2-line Hindi summary for Telegram"}}
     """
 
     payload = {
@@ -142,7 +177,6 @@ def generate_seo_post(topic, raw_text, source_url):
 
 
 def publish_to_blogger(access_token, title, html_content, labels):
-    """Blogger API v3 पर पोस्ट लाइव करता है।"""
     url = f"{H}{G_API}/blogger/v3/blogs/{BLOGGER_BLOG_ID}/posts/"
     headers = {
         "Authorization": f"Bearer {access_token}",
@@ -156,12 +190,10 @@ def publish_to_blogger(access_token, title, html_content, labels):
     }
     resp = requests.post(url, headers=headers, json=body, timeout=30)
     resp.raise_for_status()
-    post_data = resp.json()
-    return post_data.get("url")
+    return resp.json().get("url")
 
 
 def submit_to_google_indexing(access_token, post_url):
-    """Google Search Console Indexing API को तुरंत इंडेक्सिंग रिक्वेस्ट भेजता है।"""
     url = f"{H}{G_INDEX}/v3/urlNotifications:publish"
     headers = {
         "Authorization": f"Bearer {access_token}",
@@ -179,7 +211,6 @@ def submit_to_google_indexing(access_token, post_url):
 
 
 def send_to_telegram(title, summary, post_url):
-    """Telegram Channel पर ऑटो-शेयर करता है।"""
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
         return
     url = f"{H}{TG_API}/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
@@ -212,9 +243,9 @@ def main():
         print("ℹ️ कोई नई अपडेट नहीं मिली।")
         return
 
-    print(f"📌 Found New Update: {topic}")
-    raw_text = scrape_details(source_url)
-    post = generate_seo_post(topic, raw_text, source_url)
+    print(f"📌 Found New Update: {topic} ({source_url})")
+    raw_text, official_links = scrape_details(source_url)
+    post = generate_seo_post(topic, raw_text, official_links)
 
     post_url = publish_to_blogger(
         access_token,
