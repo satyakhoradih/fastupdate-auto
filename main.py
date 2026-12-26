@@ -308,7 +308,11 @@ def is_post_fresh_and_valid(client, title, page_text):
             client=client,
             model=MODEL_NAME,
             contents=fresh_prompt,
-            config=types.GenerateContentConfig(temperature=0.0, max_output_tokens=150),
+            config=types.GenerateContentConfig(
+                temperature=0.0,
+                max_output_tokens=150,
+                response_mime_type="application/json",
+            ),
             max_retries=2,
             wait_seconds=20,
         )
@@ -466,9 +470,16 @@ def verify_same_recruitment_with_ai(client, new_title, new_text, old_title, old_
     """
     try:
         res = generate_with_retry(
-            client=client, model=MODEL_NAME, contents=check_prompt,
-            config=types.GenerateContentConfig(temperature=0.0, max_output_tokens=200),
-            max_retries=2, wait_seconds=30,
+            client=client,
+            model=MODEL_NAME,
+            contents=check_prompt,
+            config=types.GenerateContentConfig(
+                temperature=0.0,
+                max_output_tokens=200,
+                response_mime_type="application/json",
+            ),
+            max_retries=2,
+            wait_seconds=30,
         )
         verdict = extract_json(res.text)
         print(f"🔍 7-Parameter Check: {verdict}")
@@ -996,6 +1007,7 @@ def main():
             config=types.GenerateContentConfig(
                 max_output_tokens=8192,
                 temperature=0.35,
+                response_mime_type="application/json",
             ),
             max_retries=2,
             wait_seconds=30,
