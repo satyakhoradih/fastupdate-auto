@@ -2,6 +2,7 @@ import os
 import json
 import re
 import time
+import random
 import base64
 from datetime import datetime, timezone
 from html import escape
@@ -83,6 +84,24 @@ STOP_WORDS = {
 }
 
 
+def generate_with_retry(client, model, contents, config, max_retries=3, wait_seconds=120):
+    """Gemini API call ko Auto-Retry (2 minute wait) ke saath chalata hai."""
+    for attempt in range(1, max_retries + 1):
+        try:
+            return client.models.generate_content(
+                model=model,
+                contents=contents,
+                config=config,
+            )
+        except Exception as e:
+            print(f"⚠️ Gemini API Error (Attempt {attempt}/{max_retries}): {e}")
+            if attempt < max_retries:
+                print(f"⏳ Server busy hai — {wait_seconds} seconds (2 minutes) wait karke retry kar rahe hain...")
+                time.sleep(wait_seconds)
+            else:
+                raise
+
+
 def load_posted():
     if os.path.exists(POSTED_FILE):
         with open(POSTED_FILE, "r", encoding="utf-8") as f:
@@ -116,7 +135,9 @@ def is_valid_job_link(title, full_url, base_url):
 
 
 def fetch_first_new_link(posted_urls):
-    for url in SOURCE_URLS:
+    shuffled_urls = SOURCE_URLS.copy()
+    random.shuffle(shuffled_urls)
+    for url in shuffled_urls:
         try:
             res = requests.get(url, headers=HEADERS, timeout=15)
             print(f"Scanned {url} -> Status: {res.status_code}")
@@ -176,7 +197,6 @@ def fetch_page_data(url):
 
 
 def extract_years(text):
-    """Title ya text se 4-digit saal (2023-2029) nikalta hai."""
     return set(re.findall(r"\b(202[3-9])\b", str(text)))
 
 
@@ -186,7 +206,6 @@ def get_core_tokens(text):
 
 
 def find_candidate_post(new_title, existing_posts):
-    """Layer 1: Saal (Year) aur Exam Name ka sakht milan karta hai."""
     new_tokens = get_core_tokens(new_title)
     new_years = extract_years(new_title)
     if len(new_tokens) < 2:
@@ -199,7 +218,6 @@ def find_candidate_post(new_title, existing_posts):
         old_title = post.get("title", "")
         old_years = extract_years(old_title)
 
-        # STRICT YEAR CHECK: Agar dono mein saal likha hai aur alag-alag hai (jaise 2025 vs 2026), to bilkul match mat karo!
         if new_years and old_years and new_years.isdisjoint(old_years):
             continue
 
@@ -218,7 +236,6 @@ def find_candidate_post(new_title, existing_posts):
 
 
 def get_post_plain_text(token, post_id):
-    """Purani post ka content padhta hai taaki pad, advt no aur dates milaye ja sakein."""
     url = f"{H}{G_API}/blogger/v3/blogs/{BLOG_ID}/posts/{post_id}?fields=title,published,content"
     headers = {"Authorization": f"Bearer {token}"}
     res = requests.get(url, headers=headers, timeout=20)
@@ -231,7 +248,6 @@ def get_post_plain_text(token, post_id):
 
 
 def verify_same_recruitment_with_ai(client, new_title, new_text, old_title, old_published, old_text):
-    """Layer 2: AI se Saal, Pad (Vacancy), Advt No aur Dates ka milan karata hai."""
     check_prompt = f"""
     Tum ek strict Indian Govt Job Verification Expert ho. Niche 2 jankari di gayi hain: ek purani blog post aur ek naya update.
     Tumhe 100% pakka check karna hai ki kya yeh NAYA UPDATE usi PURANI BHARTI ka hissa hai (jaise uska Admit Card, Answer Key, Result, Exam Date, ya Corrigendum) YA phir yeh koi NAYI ALAG BHARTI hai.
@@ -254,10 +270,13 @@ def verify_same_recruitment_with_ai(client, new_title, new_text, old_title, old_
     {{"is_same_recruitment": true ya false, "reason": "1 line Hindi/English reason"}}
     """
     try:
-        res = client.models.generate_content(
+        res = generate_with_retry(
+            client=client,
             model=MODEL_NAME,
             contents=check_prompt,
             config=types.GenerateContentConfig(temperature=0.0, max_output_tokens=200),
+            max_retries=3,
+            wait_seconds=120,
         )
         verdict = extract_json(res.text)
         print(f"🔍 AI Verification Result: {verdict}")
@@ -604,13 +623,16 @@ def main():
     5. "html_content": Pura Blogger HTML code (single line mein, bina kisi newline ke, bina html/head/body/H1 tag ke).
     """
 
-    gen_res = client.models.generate_content(
+    gen_res = generate_with_retry(
+        client=client,
         model=MODEL_NAME,
         contents=article_prompt,
         config=types.GenerateContentConfig(
             max_output_tokens=8192,
             temperature=0.4,
         ),
+        max_retries=3,
+        wait_seconds=120,
     )
 
     post_data = extract_json(gen_res.text)
