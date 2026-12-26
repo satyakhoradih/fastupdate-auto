@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from html import escape
 from urllib.parse import urljoin, urlparse
 import requests
+import urllib3
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 from bs4 import BeautifulSoup
 from google import genai
 from google.genai import types
@@ -43,7 +45,18 @@ FALLBACK_MODELS = [
     "gemini-2.0-flash",
     "gemini-3.5-flash-lite",
 ]
-
+STANDARD_LINK_TYPES = [
+    "Apply Online", "Online Registration", "Candidate Login", "Application Status",
+    "Correction Form", "Download Official Notification", "Download Short Notification",
+    "Download Official Notice", "Download Corrigendum", "Check Vacancy Details",
+    "Check Syllabus", "Check Exam Pattern", "Check Exam Date", "Check Exam City",
+    "Download Admit Card", "Download Answer Key", "Download Final Answer Key",
+    "Download Response Sheet", "Raise Objection", "Check Result", "Download Result PDF",
+    "Download Score Card", "Download Cut Off", "Download Merit List",
+    "Download Selection List", "Download Interview Letter", "Download DV Letter",
+    "Download Joining Letter", "Download Exam Calendar", "Download Application Form",
+    "Check Beneficiary List", "Check Payment Status", "Official Website",
+]
 # --- ENV VARIABLES ---
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 BLOG_ID = os.environ["BLOGGER_BLOG_ID"]
@@ -269,7 +282,78 @@ def fetch_page_data(url):
         print(f"Page read error: {e}")
         return "", []
 
+def verify_url_working(url):
+    if not url or not str(url).startswith(("http://", "https://")):
+        return False
+    u_low = url.lower()
+    if any(skip in u_low for skip in SKIP_LINK_DOMAINS) or "fastupdatebyshivam" in u_low:
+        return False
+    try:
+        res = requests.get(url, headers=HEADERS, timeout=10, allow_redirects=True, stream=True, verify=False)
+        status = res.status_code
+        res.close()
+        if status < 400:
+            return True
+        if status == 403 and any(d in u_low for d in [".gov.in", ".nic.in", ".edu.in", ".org.in", ".ac.in"]):
+            return True
+        print(f"❌ Dead/Invalid Link skipped ({status}): {url}")
+        return False
+    except Exception as e:
+        print(f"❌ Unreachable Link skipped: {url} ({e})")
+        return False
 
+
+def research_and_verify_official_links(client, title, page_text, extracted_links):
+    research_prompt = f"""
+    You are an Official Indian Government Job Link Researcher.
+    Topic: {title}
+    Already Extracted Links: {json.dumps(extracted_links, ensure_ascii=False)}
+    Page Snippet: {page_text[:4000]}
+    ALLOWED STANDARD LINK LABELS (Pick ONLY genuinely APPLICABLE ones):
+    {json.dumps(STANDARD_LINK_TYPES, ensure_ascii=False)}
+
+    INSTRUCTIONS:
+    1. Map valid extracted official links to the exact label from ALLOWED STANDARD LINK LABELS.
+    2. Use Google Search to find any MISSING applicable official links (.gov.in, .nic.in, .org.in, .edu.in, official bank/board portals).
+    3. ONLY include labels that actually apply to this specific post right now. No unapplicable or competitor links.
+    4. Return ONLY a JSON array: [{{"label": "...", "url": "https://..."}}]
+    """
+    verified_links = []
+    seen_urls = set()
+    try:
+        res = generate_with_retry(
+            client=client,
+            model=MODEL_NAME,
+            contents=research_prompt,
+            config=types.GenerateContentConfig(
+                tools=[types.Tool(google_search=types.GoogleSearch())],
+                temperature=0.1,
+                max_output_tokens=2048,
+            ),
+            max_retries=2,
+            wait_seconds=20,
+        )
+        raw = res.text.strip()
+        match = re.search(r"\[.*\]", raw, re.DOTALL)
+        candidates = json.loads(match.group(0)) if match else json.loads(raw)
+        for item in candidates:
+            lbl = str(item.get("label", "")).strip()
+            u = str(item.get("url", "")).strip()
+            if lbl and u and u not in seen_urls and verify_url_working(u):
+                seen_urls.add(u)
+                verified_links.append({"label": lbl, "url": u})
+    except Exception as e:
+        print(f"⚠️ Link research fallback: {e}")
+
+    if len(verified_links) < 2:
+        for item in extracted_links:
+            u = item.get("url", "").strip()
+            if u and u not in seen_urls and verify_url_working(u):
+                seen_urls.add(u)
+                verified_links.append({"label": item.get("label", "Official Link"), "url": u})
+
+    print(f"✅ Total Verified Applicable Links: {len(verified_links)}")
+    return verified_links
 def extract_years(text):
     return set(re.findall(r"\b(202[3-9])\b", str(text)))
 
@@ -615,6 +699,7 @@ def main():
     client = genai.Client(api_key=GEMINI_API_KEY)
     token = get_google_access_token()
     existing_posts = get_recent_blogger_posts(token)
+    official_links = research_and_verify_official_links(client, chosen["title"], page_text, official_links)
 
     # Layer 1 + Layer 2 Strict Verification
     candidate = find_candidate_post(chosen["title"], existing_posts)
