@@ -41,11 +41,9 @@ IS_DRAFT = False  # Live publish + Auto-Update + Telegram + Indexing ke liye Fal
 POSTED_FILE = "posted.json"
 PROMPT_FILE = "prompt.txt"
 
-# Best quality Hindi + SEO ke liye gemini-2.5-flash primary model
-MODEL_NAME = "gemini-2.5-flash"
+# Fast & active primary model (404 waste hataya gaya)
+MODEL_NAME = "gemini-3.5-flash-lite"
 FALLBACK_MODELS = [
-    "gemini-2.5-flash",
-    "gemini-2.0-flash",
     "gemini-3.5-flash-lite",
 ]
 STANDARD_LINK_TYPES = [
@@ -735,199 +733,204 @@ def extract_json(text):
 
 def main():
     posted_urls = load_posted()
-    chosen = fetch_best_new_link(posted_urls)
-    if not chosen:
-        print("Koi naya valid job/result update nahi mila.")
-        return
-
-    print(f"Selected topic: {chosen['title']} -> {chosen['url']}")
-    page_text, official_links = fetch_page_data(chosen["url"])
-
-    if len(page_text) < 400:
-        print("Page par paryapt data nahi mila, skip kar rahe hain.")
-        posted_urls.append(chosen["url"])
-        save_posted(posted_urls)
-        return
-
-    cur_yr = datetime.now().year
-    if str(cur_yr) not in page_text and str(cur_yr + 1) not in page_text:
-        print(f"⏭️ Dead/Purana post skip kiya: {chosen['title']}")
-        posted_urls.append(chosen["url"])
-        save_posted(posted_urls)
-        return
-
     client = genai.Client(api_key=GEMINI_API_KEY)
     token = get_google_access_token()
     existing_posts = get_recent_blogger_posts(token)
-    official_links = research_and_verify_official_links(client, chosen["title"], page_text, official_links)
 
-    # Layer 1 + Layer 2 Strict Verification
-    candidate = find_candidate_post(chosen["title"], existing_posts)
-    matched_post = None
-    if candidate:
-        print(f"🔎 Match mila: '{candidate['title']}' — 7 parameters check ho rahe hain...")
-        old_pub, old_plain = get_post_plain_text(token, candidate["id"])
-        action = verify_same_recruitment_with_ai(
-            client, chosen["title"], page_text, candidate["title"], old_pub, old_plain
-        )
-        if action == "SKIP_DUPLICATE":
-            print("⏭️ EXACT DUPLICATE (Same Dates/Vacancy, koi naya update nahi) — SKIPPED!")
+    # Agar pehla link duplicate ya purana nikle to turant agla naya link uthayega (max 5 attempts)
+    for attempt in range(1, 6):
+        print(f"\n🔄 --- Attempt {attempt}/5 ---")
+        chosen = fetch_best_new_link(posted_urls)
+        if not chosen:
+            print("Koi naya valid job/result update nahi mila.")
+            return
+
+        print(f"Selected topic: {chosen['title']} -> {chosen['url']}")
+        page_text, official_links = fetch_page_data(chosen["url"])
+
+        if len(page_text) < 400:
+            print("Page par paryapt data nahi mila, agla link check kar rahe hain...")
             posted_urls.append(chosen["url"])
             save_posted(posted_urls)
-            return
-        elif action == "UPDATE_EXISTING":
-            matched_post = candidate
-            print(f"🔄 Confirmed NEW UPDATE! Updating Post ID: {matched_post['id']}")
+            continue
+
+        cur_yr = datetime.now().year
+        if str(cur_yr) not in page_text and str(cur_yr + 1) not in page_text:
+            print(f"⏭️ Dead/Purana post skip kiya: {chosen['title']} — Agla link check kar rahe hain...")
+            posted_urls.append(chosen["url"])
+            save_posted(posted_urls)
+            continue
+
+        # Layer 1 + Layer 2 Strict Verification
+        candidate = find_candidate_post(chosen["title"], existing_posts)
+        matched_post = None
+        if candidate:
+            print(f"🔎 Match mila: '{candidate['title']}' — 7 parameters check ho rahe hain...")
+            old_pub, old_plain = get_post_plain_text(token, candidate["id"])
+            action = verify_same_recruitment_with_ai(
+                client, chosen["title"], page_text, candidate["title"], old_pub, old_plain
+            )
+            if action == "SKIP_DUPLICATE":
+                print("⏭️ EXACT DUPLICATE (Same Dates/Vacancy, koi naya update nahi) — Agla link check kar rahe hain...")
+                posted_urls.append(chosen["url"])
+                save_posted(posted_urls)
+                continue
+            elif action == "UPDATE_EXISTING":
+                matched_post = candidate
+                print(f"🔄 Confirmed NEW UPDATE! Updating Post ID: {matched_post['id']}")
+            else:
+                print("🆕 Verified DIFFERENT Recruitment! Creating fresh post.")
+
+        official_links = research_and_verify_official_links(client, chosen["title"], page_text, official_links)
+
+        if matched_post:
+            update_note = (
+                f"UPDATE INSTRUCTION: A post already exists for this recruitment ('{matched_post['title']}'). "
+                f"Now a fresh update ('{chosen['title']}') has arrived. Highlight this new update (Admit Card / Answer Key / Result / Notice) "
+                f"in the Post Title, Intro Paragraph, and place the new update links at the VERY TOP of the Important Links table."
+            )
         else:
-            print("🆕 Verified DIFFERENT Recruitment! Creating fresh post.")
+            update_note = ""
 
-    if matched_post:
-        update_note = (
-            f"UPDATE INSTRUCTION: A post already exists for this recruitment ('{matched_post['title']}'). "
-            f"Now a fresh update ('{chosen['title']}') has arrived. Highlight this new update (Admit Card / Answer Key / Result / Notice) "
-            f"in the Post Title, Intro Paragraph, and place the new update links at the VERY TOP of the Important Links table."
-        )
-    else:
-        update_note = ""
+        master_rules = ""
+        if os.path.exists(PROMPT_FILE):
+            with open(PROMPT_FILE, "r", encoding="utf-8") as f:
+                master_rules = f.read()
 
-    master_rules = ""
-    if os.path.exists(PROMPT_FILE):
-        with open(PROMPT_FILE, "r", encoding="utf-8") as f:
-            master_rules = f.read()
+        article_prompt = f"""
+        {master_rules}
+        {update_note}
 
-    article_prompt = f"""
-    {master_rules}
-    {update_note}
+        You are a Senior Indian Government Job SEO Editor writing for `{MY_SITE}`.
+        Write a 100% original, deeply researched, highly searchable, publication-grade article in **PURE, ERROR-FREE DEVANAGARI HINDI (देवनागरी हिंदी)** with key English exam terms in brackets.
 
-    You are a Senior Indian Government Job SEO Editor writing for `{MY_SITE}`.
-    Write a 100% original, deeply researched, highly searchable, publication-grade article in **PURE, ERROR-FREE DEVANAGARI HINDI (देवनागरी हिंदी)** with key English exam terms in brackets.
+        STRICT QUALITY, LANGUAGE, SEO & DESIGN RULES (MUST FOLLOW 100%):
+        1. PURE DEVANAGARI HINDI ONLY:
+           - Write EVERY paragraph, bullet, table cell, and FAQ in natural, grammatically correct **Devanagari Hindi** (e.g., "आवेदन प्रक्रिया शुरू हो चुकी है", "महत्वपूर्ण तिथियाँ (Important Dates)", "आवेदन शुल्क (Application Fee)").
+           - NEVER write Romanized Hindi/Hinglish (like "ne jari kiya hai" or "aavedan karein"). Zero spelling mistakes!
+        2. NO COMPETITOR NAMES:
+           - Never mention FreeJobAlert, SarkariResult, RojgarResult, or any other job portal anywhere in the post.
+        3. NO MANUAL TOC BOX:
+           - Do NOT create a manual Table of Contents box (`<div id="toc">`), because the Blogger theme automatically generates a clean TOC right after the intro paragraph from your `<h2>` headings.
+        4. MANDATORY BILINGUAL IMPORTANT LINKS & SITE/TELEGRAM PLACEMENT:
+           - In the Important Links 2-column table, write EVERY link name in **Bilingual format (Hindi + English in brackets)** — e.g., `ऑनलाइन आवेदन करें (Apply Online)`, `आधिकारिक अधिसूचना (Download Official Notification)`, `सिलेबस एवं परीक्षा पैटर्न (Check Syllabus & Exam Pattern)`, `आधिकारिक वेबसाइट (Official Website)`.
+           - For any recruitment/form post, `ऑनलाइन आवेदन करें (Apply Online)` MUST be the **1st row** with a bright green button (`आवेदन करें`).
+           - NEVER include `{MY_SITE}` or `{TG_CH}` inside the Important Links table, and NEVER put them in the header.
+           - Instead, naturally place `{MY_SITE}` and Telegram (`{TG_CH}`) links **2 to 3 times inside the middle paragraphs** (for example, after Vacancy/Eligibility and after Selection Process as a short helpful note in Hindi).
+           - At the VERY BOTTOM of the post (after the FAQs section), add a clean **Footer Box** (`background:#f8fafc; border:2px solid #1e3a8a; border-radius:10px; padding:14px; margin-top:24px; text-align:center;`) with 2 buttons: `📲 टेलीग्राम चैनल से जुड़ें (Join Telegram)` -> `{TG_CH}` and `🌐 लेटेस्ट सरकारी जॉब्स (FastUpdate Home)` -> `{MY_SITE}`.
+        5. COMPLETE SEO & 1200+ WORDS:
+           - Include primary keyword (Exam/Department Name + Year + Online Form / Admit Card / Result / Notification) naturally in `post_title`, first 100 words, headings, and FAQs.
+           - Include related Hindi + English LSI keywords (Eligibility, Last Date, Salary, Syllabus, Selection Process, Official Website).
+        6. VIBRANT MULTI-COLOUR HEADINGS & MODERN CARD DESIGN (EXACT ORDER):
+           - Main wrapper: `<div style="font-family: 'Noto Sans Devanagari', 'Segoe UI', Roboto, Arial, sans-serif; color: #1e293b; line-height: 1.8; font-size: 16px; max-width: 100%; margin: 0 auto;">`
+           - **1st Section — Clean Intro Paragraph:** 3-4 lines of crisp, engaging Devanagari Hindi intro inside a soft highlight card (`background:#f8fafc; border-left:5px solid #2563eb; padding:14px 16px; border-radius:8px; margin-bottom:18px;`). No dark hero box at top.
+           - **2nd Section — Quick Highlights:**
+             `<h2 style="background:linear-gradient(90deg,#1e3a8a,#2563eb); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">📋 संक्षिप्त विवरण (Quick Highlights)</h2>` (2-column table)
+           - **3rd Section — Important Dates:**
+             `<h2 style="background:linear-gradient(90deg,#065f46,#10b981); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">📅 महत्वपूर्ण तिथियाँ (Important Dates)</h2>` (Table)
+           - **4th Section — Application Fee:**
+             `<h2 style="background:linear-gradient(90deg,#9a3412,#ea580c); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">💰 आवेदन शुल्क (Application Fee)</h2>` (Table + Payment Mode)
+           - **5th Section — Age Limit:**
+             `<h2 style="background:linear-gradient(90deg,#5b21b6,#7c3aed); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">👤 आयु सीमा एवं छूट (Age Limit & Relaxation)</h2>`
+           - **6th Section — Vacancy & Eligibility:**
+             `<h2 style="background:linear-gradient(90deg,#115e59,#0d9488); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">📊 पदों का विवरण एवं योग्यता (Vacancy & Eligibility)</h2>` (Detailed Table)
+           - **7th Section — Salary, Basic Pay & Gross Salary:**
+             `<h2 style="background:linear-gradient(90deg,#9f1239,#e11d48); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">💸 वेतनमान एवं ग्रॉस सैलरी (Salary & Gross Salary)</h2>` (Detailed Table MUST include: **मूल वेतन (Basic Pay)**, **पे लेवल (Pay Level)**, **भत्ते (DA, HRA, TA Allowances)**, **अनुमानित ग्रॉस सैलरी (Estimated Gross Salary)**, और **इन-हैंड सैलरी (In-Hand Salary)**)
+           - **8th Section — Selection Process:**
+             `<h2 style="background:linear-gradient(90deg,#3730a3,#4f46e5); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">✅ चयन प्रक्रिया (Selection Process)</h2>`
+           - **9th Section — How to Apply / Download:**
+             `<h2 style="background:linear-gradient(90deg,#075985,#0284c7); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">📝 आवेदन / डाउनलोड कैसे करें (How to Apply)</h2>` (Step-by-step numbered list)
+           - **10th Section — IMPORTANT LINKS SPOTLIGHT BOX (STRICT 2-COLUMN TABLE):**
+             Wrap in: `<div style="background:linear-gradient(135deg,#fffbeb 0%,#eff6ff 100%); border:3px solid #1e3a8a; border-radius:14px; padding:16px; margin:28px 0; box-shadow:0 8px 24px rgba(30,58,138,0.16);">`
+             Heading: `<h2 style="background:#1e3a8a; color:#facc15; padding:12px 16px; border-radius:8px; font-size:20px; font-weight:800; text-align:center; margin:0 0 14px 0;">🔗 महत्वपूर्ण लिंक्स (Important Links)</h2>`
+             2-column table (`table-layout:fixed; word-wrap:break-word; width:100%; border-collapse:collapse; background:#ffffff;`):
+             Left `<th>` (60%): `विवरण (Important Link)`, Right `<th>` (40%, center): `लिंक (Action)`.
+             Right column buttons with bright colours (`#16a34a` Apply, `#dc2626` Notification PDF, `#2563eb` Admit Card/Result, `#7c3aed` Official Website, `#0284c7` Telegram, `#ea580c` FastUpdate Home).
+           - **11th Section — 6 Detailed FAQs + JSON-LD FAQ Schema:**
+             `<h2 style="background:linear-gradient(90deg,#92400e,#d97706); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">❓ अक्सर पूछे जाने वाले सवाल (FAQs)</h2>`
+        7. TABLE STYLING (100% MOBILE FIT):
+           - Wrap every table in `<div style="overflow-x:auto; margin:14px 0;">` with `<table style="width:100%; border-collapse:collapse; table-layout:fixed; word-wrap:break-word; border:1px solid #cbd5e1; font-size:15px; background:#ffffff;">`, `th` (`background:#f1f5f9; color:#0f172a; padding:10px 12px; text-align:left; border:1px solid #cbd5e1; font-weight:700;`), `td` (`padding:10px 12px; border:1px solid #cbd5e1; word-break:break-word;`).
+        8. BANNER TEXT (Clean & Complete):
+           - `line1`: Max 24 chars (English Exam/Board Name + Year)
+           - `line2`: Max 28 chars (Pure Devanagari Hindi Post/Update Name)
+           - `highlight`: Max 22 chars (Total Posts / Status in Hindi/English)
+           - `bottom_date`: Max 30 chars (Short Last Date in Hindi)
 
-    STRICT QUALITY, LANGUAGE, SEO & DESIGN RULES (MUST FOLLOW 100%):
-    1. PURE DEVANAGARI HINDI ONLY:
-       - Write EVERY paragraph, bullet, table cell, and FAQ in natural, grammatically correct **Devanagari Hindi** (e.g., "आवेदन प्रक्रिया शुरू हो चुकी है", "महत्वपूर्ण तिथियाँ (Important Dates)", "आवेदन शुल्क (Application Fee)").
-       - NEVER write Romanized Hindi/Hinglish (like "ne jari kiya hai" or "aavedan karein"). Zero spelling mistakes!
-    2. NO COMPETITOR NAMES:
-       - Never mention FreeJobAlert, SarkariResult, RojgarResult, or any other job portal anywhere in the post.
-    3. NO MANUAL TOC BOX:
-       - Do NOT create a manual Table of Contents box (`<div id="toc">`), because the Blogger theme automatically generates a clean TOC right after the intro paragraph from your `<h2>` headings.
-    4. MANDATORY BILINGUAL IMPORTANT LINKS & SITE/TELEGRAM PLACEMENT:
-       - In the Important Links 2-column table, write EVERY link name in **Bilingual format (Hindi + English in brackets)** — e.g., `ऑनलाइन आवेदन करें (Apply Online)`, `आधिकारिक अधिसूचना (Download Official Notification)`, `सिलेबस एवं परीक्षा पैटर्न (Check Syllabus & Exam Pattern)`, `आधिकारिक वेबसाइट (Official Website)`.
-       - For any recruitment/form post, `ऑनलाइन आवेदन करें (Apply Online)` MUST be the **1st row** with a bright green button (`आवेदन करें`).
-       - NEVER include `{MY_SITE}` or `{TG_CH}` inside the Important Links table, and NEVER put them in the header.
-       - Instead, naturally place `{MY_SITE}` and Telegram (`{TG_CH}`) links **2 to 3 times inside the middle paragraphs** (for example, after Vacancy/Eligibility and after Selection Process as a short helpful note in Hindi).
-       - At the VERY BOTTOM of the post (after the FAQs section), add a clean **Footer Box** (`background:#f8fafc; border:2px solid #1e3a8a; border-radius:10px; padding:14px; margin-top:24px; text-align:center;`) with 2 buttons: `📲 टेलीग्राम चैनल से जुड़ें (Join Telegram)` -> `{TG_CH}` and `🌐 लेटेस्ट सरकारी जॉब्स (FastUpdate Home)` -> `{MY_SITE}`.
-    5. COMPLETE SEO & 1200+ WORDS:
-       - Include primary keyword (Exam/Department Name + Year + Online Form / Admit Card / Result / Notification) naturally in `post_title`, first 100 words, headings, and FAQs.
-       - Include related Hindi + English LSI keywords (Eligibility, Last Date, Salary, Syllabus, Selection Process, Official Website).
-    6. VIBRANT MULTI-COLOUR HEADINGS & MODERN CARD DESIGN (EXACT ORDER):
-       - Main wrapper: `<div style="font-family: 'Noto Sans Devanagari', 'Segoe UI', Roboto, Arial, sans-serif; color: #1e293b; line-height: 1.8; font-size: 16px; max-width: 100%; margin: 0 auto;">`
-       - **1st Section — Clean Intro Paragraph:** 3-4 lines of crisp, engaging Devanagari Hindi intro inside a soft highlight card (`background:#f8fafc; border-left:5px solid #2563eb; padding:14px 16px; border-radius:8px; margin-bottom:18px;`). No dark hero box at top.
-       - **2nd Section — Quick Highlights:**
-         `<h2 style="background:linear-gradient(90deg,#1e3a8a,#2563eb); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">📋 संक्षिप्त विवरण (Quick Highlights)</h2>` (2-column table)
-       - **3rd Section — Important Dates:**
-         `<h2 style="background:linear-gradient(90deg,#065f46,#10b981); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">📅 महत्वपूर्ण तिथियाँ (Important Dates)</h2>` (Table)
-       - **4th Section — Application Fee:**
-         `<h2 style="background:linear-gradient(90deg,#9a3412,#ea580c); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">💰 आवेदन शुल्क (Application Fee)</h2>` (Table + Payment Mode)
-       - **5th Section — Age Limit:**
-         `<h2 style="background:linear-gradient(90deg,#5b21b6,#7c3aed); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">👤 आयु सीमा एवं छूट (Age Limit & Relaxation)</h2>`
-       - **6th Section — Vacancy & Eligibility:**
-         `<h2 style="background:linear-gradient(90deg,#115e59,#0d9488); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">📊 पदों का विवरण एवं योग्यता (Vacancy & Eligibility)</h2>` (Detailed Table)
-       - **7th Section — Salary, Basic Pay & Gross Salary:**
-         `<h2 style="background:linear-gradient(90deg,#9f1239,#e11d48); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">💸 वेतनमान एवं ग्रॉस सैलरी (Salary & Gross Salary)</h2>` (Detailed Table MUST include: **मूल वेतन (Basic Pay)**, **पे लेवल (Pay Level)**, **भत्ते (DA, HRA, TA Allowances)**, **अनुमानित ग्रॉस सैलरी (Estimated Gross Salary)**, और **इन-हैंड सैलरी (In-Hand Salary)**)
-       - **8th Section — Selection Process:**
-         `<h2 style="background:linear-gradient(90deg,#3730a3,#4f46e5); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">✅ चयन प्रक्रिया (Selection Process)</h2>`
-       - **9th Section — How to Apply / Download:**
-         `<h2 style="background:linear-gradient(90deg,#075985,#0284c7); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">📝 आवेदन / डाउनलोड कैसे करें (How to Apply)</h2>` (Step-by-step numbered list)
-       - **10th Section — IMPORTANT LINKS SPOTLIGHT BOX (STRICT 2-COLUMN TABLE):**
-         Wrap in: `<div style="background:linear-gradient(135deg,#fffbeb 0%,#eff6ff 100%); border:3px solid #1e3a8a; border-radius:14px; padding:16px; margin:28px 0; box-shadow:0 8px 24px rgba(30,58,138,0.16);">`
-         Heading: `<h2 style="background:#1e3a8a; color:#facc15; padding:12px 16px; border-radius:8px; font-size:20px; font-weight:800; text-align:center; margin:0 0 14px 0;">🔗 महत्वपूर्ण लिंक्स (Important Links)</h2>`
-         2-column table (`table-layout:fixed; word-wrap:break-word; width:100%; border-collapse:collapse; background:#ffffff;`):
-         Left `<th>` (60%): `विवरण (Important Link)`, Right `<th>` (40%, center): `लिंक (Action)`.
-         Right column buttons with bright colours (`#16a34a` Apply, `#dc2626` Notification PDF, `#2563eb` Admit Card/Result, `#7c3aed` Official Website, `#0284c7` Telegram, `#ea580c` FastUpdate Home).
-       - **11th Section — 6 Detailed FAQs + JSON-LD FAQ Schema:**
-         `<h2 style="background:linear-gradient(90deg,#92400e,#d97706); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">❓ अक्सर पूछे जाने वाले सवाल (FAQs)</h2>`
-    7. TABLE STYLING (100% MOBILE FIT):
-       - Wrap every table in `<div style="overflow-x:auto; margin:14px 0;">` with `<table style="width:100%; border-collapse:collapse; table-layout:fixed; word-wrap:break-word; border:1px solid #cbd5e1; font-size:15px; background:#ffffff;">`, `th` (`background:#f1f5f9; color:#0f172a; padding:10px 12px; text-align:left; border:1px solid #cbd5e1; font-weight:700;`), `td` (`padding:10px 12px; border:1px solid #cbd5e1; word-break:break-word;`).
-    8. BANNER TEXT (Clean & Complete):
-       - `line1`: Max 24 chars (English Exam/Board Name + Year)
-       - `line2`: Max 28 chars (Pure Devanagari Hindi Post/Update Name)
-       - `highlight`: Max 22 chars (Total Posts / Status in Hindi/English)
-       - `bottom_date`: Max 30 chars (Short Last Date in Hindi)
+        Topic: {chosen['title']}
+        Official Links Found on Page (USE ONLY THESE EXACT URLs):
+        {json.dumps(official_links, ensure_ascii=False, indent=2)}
 
-    Topic: {chosen['title']}
-    Official Links Found on Page (USE ONLY THESE EXACT URLs):
-    {json.dumps(official_links, ensure_ascii=False, indent=2)}
+        Source Page Content:
+        {page_text}
 
-    Source Page Content:
-    {page_text}
+        IMPORTANT OUTPUT FORMAT:
+        Return ONLY a valid JSON object with these 5 keys (no markdown backticks, no extra text):
+        1. "post_title": SEO optimized Hindi-English Post Title
+        2. "labels": ["Latest Jobs" or "Admit Card" or "Result" or "Answer Key", "Sarkari Naukri", State/Board Name]
+        3. "summary": 2-line pure Devanagari Hindi summary for Telegram channel
+        4. "banner": {{"line1": "...", "line2": "...", "highlight": "...", "bottom_date": "..."}}
+        5. "html_content": Complete Blogger HTML code (single line, no newlines, no html/head/body/H1 tags).
+        """
 
-    IMPORTANT OUTPUT FORMAT:
-    Return ONLY a valid JSON object with these 5 keys (no markdown backticks, no extra text):
-    1. "post_title": SEO optimized Hindi-English Post Title
-    2. "labels": ["Latest Jobs" or "Admit Card" or "Result" or "Answer Key", "Sarkari Naukri", State/Board Name]
-    3. "summary": 2-line pure Devanagari Hindi summary for Telegram channel
-    4. "banner": {{"line1": "...", "line2": "...", "highlight": "...", "bottom_date": "..."}}
-    5. "html_content": Complete Blogger HTML code (single line, no newlines, no html/head/body/H1 tags).
-    """
-
-    gen_res = generate_with_retry(
-        client=client,
-        model=MODEL_NAME,
-        contents=article_prompt,
-        config=types.GenerateContentConfig(
-            max_output_tokens=8192,
-            temperature=0.35,
-        ),
-        max_retries=2,
-        wait_seconds=30,
-    )
-
-    post_data = extract_json(gen_res.text)
-    banner_html = build_post_banner_html(post_data.get("banner", {}), post_data["post_title"])
-
-    toc_fix_css = (
-        "<style>"
-        ".toc, #toc, .toc-wrap, .toc-box, [class*='toc'] { background: #f8fafc !important; color: #0f172a !important; border: 1px solid #cbd5e1 !important; border-radius: 10px !important; }"
-        ".toc a, #toc a, [class*='toc'] a, [class*='toc'] li, [class*='toc'] span, [class*='toc'] div { color: #1e293b !important; font-size: 16px !important; }"
-        "</style>"
-    )
-
-    clean_html = re.sub(r"\s*\n\s*", "", post_data["html_content"]).strip()
-    final_html = toc_fix_css + insert_banner_in_middle(clean_html, banner_html)
-
-    if matched_post:
-        final_labels = detect_update_labels(
-            chosen["title"],
-            matched_post.get("labels", []),
-            post_data.get("labels", [])
-        )
-        result = update_blogger_post(
-            token,
-            matched_post["id"],
-            post_data["post_title"],
-            final_html,
-            final_labels
-        )
-        post_url = result.get("url") or matched_post.get("url")
-        print(f"🔄 Purani post UPDATE ho gayi aur TOP par aa gayi! URL: {post_url} | Labels: {final_labels}")
-    else:
-        final_labels = detect_update_labels(chosen["title"], [], post_data.get("labels", []))
-        result = post_to_blogger(token, post_data["post_title"], final_html, final_labels)
-        post_url = result.get("url")
-        print(f"✅ Nayi post PUBLISH ho gayi! Post ID: {result.get('id')} | URL: {post_url}")
-
-    if not IS_DRAFT and post_url:
-        time.sleep(3)
-        submit_to_google_indexing(token, post_url)
-        send_to_telegram(
-            post_data["post_title"],
-            post_data.get("summary", post_data["post_title"]),
-            post_url,
-            is_update=bool(matched_post)
+        gen_res = generate_with_retry(
+            client=client,
+            model=MODEL_NAME,
+            contents=article_prompt,
+            config=types.GenerateContentConfig(
+                max_output_tokens=8192,
+                temperature=0.35,
+            ),
+            max_retries=2,
+            wait_seconds=30,
         )
 
-    posted_urls.append(chosen["url"])
-    save_posted(posted_urls)
+        post_data = extract_json(gen_res.text)
+        banner_html = build_post_banner_html(post_data.get("banner", {}), post_data["post_title"])
+
+        toc_fix_css = (
+            "<style>"
+            ".toc, #toc, .toc-wrap, .toc-box, [class*='toc'] { background: #f8fafc !important; color: #0f172a !important; border: 1px solid #cbd5e1 !important; border-radius: 10px !important; }"
+            ".toc a, #toc a, [class*='toc'] a, [class*='toc'] li, [class*='toc'] span, [class*='toc'] div { color: #1e293b !important; font-size: 16px !important; }"
+            "</style>"
+        )
+
+        clean_html = re.sub(r"\s*\n\s*", "", post_data["html_content"]).strip()
+        final_html = toc_fix_css + insert_banner_in_middle(clean_html, banner_html)
+
+        if matched_post:
+            final_labels = detect_update_labels(
+                chosen["title"],
+                matched_post.get("labels", []),
+                post_data.get("labels", [])
+            )
+            result = update_blogger_post(
+                token,
+                matched_post["id"],
+                post_data["post_title"],
+                final_html,
+                final_labels
+            )
+            post_url = result.get("url") or matched_post.get("url")
+            print(f"🔄 Purani post UPDATE ho gayi aur TOP par aa gayi! URL: {post_url} | Labels: {final_labels}")
+        else:
+            final_labels = detect_update_labels(chosen["title"], [], post_data.get("labels", []))
+            result = post_to_blogger(token, post_data["post_title"], final_html, final_labels)
+            post_url = result.get("url")
+            print(f"✅ Nayi post PUBLISH ho gayi! Post ID: {result.get('id')} | URL: {post_url}")
+
+        if not IS_DRAFT and post_url:
+            time.sleep(3)
+            submit_to_google_indexing(token, post_url)
+            send_to_telegram(
+                post_data["post_title"],
+                post_data.get("summary", post_data["post_title"]),
+                post_url,
+                is_update=bool(matched_post)
+            )
+
+        posted_urls.append(chosen["url"])
+        save_posted(posted_urls)
+        break
 
 
 if __name__ == "__main__":
