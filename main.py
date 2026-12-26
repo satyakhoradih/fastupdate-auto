@@ -470,16 +470,13 @@ def verify_same_recruitment_with_ai(client, new_title, new_text, old_title, old_
     """
     try:
         res = generate_with_retry(
-            client=client,
-            model=MODEL_NAME,
-            contents=check_prompt,
+            client=client, model=MODEL_NAME, contents=check_prompt,
             config=types.GenerateContentConfig(
                 temperature=0.0,
                 max_output_tokens=200,
                 response_mime_type="application/json",
             ),
-            max_retries=2,
-            wait_seconds=30,
+            max_retries=2, wait_seconds=30,
         )
         verdict = extract_json(res.text)
         print(f"🔍 7-Parameter Check: {verdict}")
@@ -867,8 +864,8 @@ def extract_json(text):
     text = text.strip()
     match = re.search(r"\{.*\}", text, re.DOTALL)
     if match:
-        return json.loads(match.group(0))
-    return json.loads(text)
+        return json.loads(match.group(0), strict=False)
+    return json.loads(text, strict=False)
 
 
 def main():
@@ -1024,7 +1021,7 @@ def main():
             model=MODEL_NAME,
             contents=article_prompt,
             config=types.GenerateContentConfig(
-                max_output_tokens=8192,
+                max_output_tokens=16384,
                 temperature=0.35,
                 response_mime_type="application/json",
             ),
@@ -1032,7 +1029,12 @@ def main():
             wait_seconds=30,
         )
 
-        post_data = extract_json(gen_res.text)
+        try:
+            post_data = extract_json(gen_res.text)
+        except Exception as e:
+            print(f"⚠️ JSON parse error (retrying next attempt): {e}")
+            continue
+
         banner_html, top_thumb_html = build_post_banner_html(post_data.get("banner", {}), post_data["post_title"])
 
         toc_fix_css = (
