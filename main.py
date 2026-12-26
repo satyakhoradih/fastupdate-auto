@@ -6,7 +6,7 @@ import random
 import base64
 import subprocess
 from io import BytesIO
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 from datetime import datetime, timezone
 from html import escape
 from urllib.parse import urljoin, urlparse, quote
@@ -590,28 +590,99 @@ def save_and_push_banner_image(img_pil, slug_text):
     return None
 
 
+def load_bold_font(size):
+    font_paths = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+    ]
+    for fp in font_paths:
+        if os.path.exists(fp):
+            return ImageFont.truetype(fp, size)
+    return ImageFont.load_default()
+
+
 def build_post_banner_html(banner_info, alt_text):
     W, H_IMG = 1200, 630
     bg_img = None
 
-    # 1. Post ke anusar AI se professional tasveer generate karein (100% Free Pollinations AI)
+    # 1. HD FLUX model se topic photo generate karein aur watermark crop karein
     try:
         img_prompt = get_topic_image_prompt(alt_text)
         seed = random.randint(1, 999999)
-        pollinations_url = f"https://image.pollinations.ai/prompt/{quote(img_prompt)}?width={W}&height={H_IMG}&nologo=true&seed={seed}"
-        img_res = requests.get(pollinations_url, headers=HEADERS, timeout=45)
-        if img_res.status_code == 200 and len(img_res.content) > 5000:
-            bg_img = Image.open(BytesIO(img_res.content)).convert("RGBA").resize((W, H_IMG), Image.Resampling.LANCZOS)
-            print("🎨 AI Topic Image generated successfully via Pollinations!")
+        pollinations_url = (
+            f"https://image.pollinations.ai/prompt/{quote(img_prompt)}"
+            f"?width=1280&height=760&model=flux&nologo=true&enhance=true&seed={seed}"
+        )
+        img_res = requests.get(pollinations_url, headers=HEADERS, timeout=60)
+        if img_res.status_code == 200 and len(img_res.content) > 10000:
+            raw_img = Image.open(BytesIO(img_res.content)).convert("RGBA")
+            # Niche ke 70px crop karein taaki koi watermark na bache
+            rw, rh = raw_img.size
+            cropped = raw_img.crop((0, 0, rw, max(100, rh - 70)))
+            bg_img = cropped.resize((W, H_IMG), Image.Resampling.LANCZOS)
+            print("🎨 HD FLUX Topic Image generated & watermark cropped!")
         else:
             print(f"⚠️ Pollinations status {img_res.status_code}, using clean fallback.")
     except Exception as e:
-        print(f"⚠️ AI Image fallback (clean theme banner use ho raha hai): {e}")
+        print(f"⚠️ AI Image fallback: {e}")
 
     if bg_img is None:
         bg_img = Image.new("RGBA", (W, H_IMG), (15, 41, 36, 255))
 
-    # 2. Right side mein BADA gol logo lagayein (170x170 px)
+    # 2. Left side par dark gradient overlay lagayein taaki text ekdum sharp dikhe
+    overlay = Image.new("RGBA", (W, H_IMG), (0, 0, 0, 0))
+    ov_draw = ImageDraw.Draw(overlay)
+    for x in range(W):
+        if x < 540:
+            alpha = 215
+        elif x < 880:
+            alpha = int(215 * (1 - (x - 540) / 340))
+        else:
+            alpha = 0
+        ov_draw.line([(x, 0), (x, H_IMG)], fill=(10, 25, 22, alpha))
+    bg_img = Image.alpha_composite(bg_img, overlay)
+
+    draw = ImageDraw.Draw(bg_img)
+
+    # Left accent bar (Yellow)
+    draw.rectangle([(0, 0), (16, H_IMG)], fill=(250, 204, 21, 255))
+
+    # 3. Recruitment Text (Clean Bold English + Numbers — Zero Matra Bug)
+    eng_title = re.sub(r"[^\x00-\x7F]+", " ", str(alt_text))
+    eng_title = re.sub(r"\s+", " ", eng_title).strip(" -:|") or "SARKARI NAUKRI UPDATE 2026"
+    line1 = clean_banner_text(banner_info.get("line1", eng_title), 24).upper()
+    line2 = clean_banner_text(eng_title, 34)
+    highlight = clean_banner_text(
+        re.sub(r"[^\x00-\x7F]+", " ", str(banner_info.get("highlight", "APPLY ONLINE"))).strip() or "OFFICIAL UPDATE OUT",
+        24
+    ).upper()
+
+    f_brand = load_bold_font(28)
+    f_line1 = load_bold_font(54 if len(line1) <= 18 else 44)
+    f_line2 = load_bold_font(34 if len(line2) <= 26 else 28)
+    f_badge = load_bold_font(34)
+    f_foot = load_bold_font(28)
+
+    # Top Brand Tag
+    draw.rounded_rectangle([(52, 42), (430, 92)], radius=10, fill=(250, 204, 21, 255))
+    draw.text((70, 52), "FAST UPDATE BY SHIVAM", font=f_brand, fill=(10, 25, 22, 255))
+
+    # Main Recruitment Heading
+    draw.text((54, 145), line1, font=f_line1, fill=(255, 255, 255, 255))
+    draw.text((54, 235), line2, font=f_line2, fill=(226, 232, 240, 255))
+
+    # Yellow Highlight Pill (Vacancy / Status)
+    draw.rounded_rectangle([(52, 325), (620, 398)], radius=12, fill=(250, 204, 21, 255))
+    draw.text((74, 342), highlight, font=f_badge, fill=(15, 23, 42, 255))
+
+    # Bottom Dark Strip
+    draw.rectangle([(0, H_IMG - 86), (W, H_IMG)], fill=(9, 25, 22, 240))
+    draw.rectangle([(0, H_IMG - 90), (W, H_IMG - 86)], fill=(250, 204, 21, 255))
+    draw.text((52, H_IMG - 60), "LATEST GOVT JOB & EXAM UPDATE", font=f_foot, fill=(255, 255, 255, 255))
+    draw.text((W - 385, H_IMG - 60), "fastupdatebyshivam.in", font=f_foot, fill=(250, 204, 21, 255))
+
+    # 4. Right side mein BADA gol logo lagayein (170x170 px)
     img_files = []
     for root, dirs, files in os.walk("."):
         dirs[:] = [d for d in dirs if not d.startswith(".") and d != "banners"]
@@ -623,7 +694,7 @@ def build_post_banner_html(banner_info, alt_text):
     if img_files:
         try:
             logo = Image.open(img_files[0]).convert("RGBA")
-            logo_size = 170  # Pehle se kaafi bada size
+            logo_size = 170
             logo = logo.resize((logo_size, logo_size), Image.Resampling.LANCZOS)
 
             mask = Image.new("L", (logo_size, logo_size), 0)
@@ -635,13 +706,12 @@ def build_post_banner_html(banner_info, alt_text):
             ImageDraw.Draw(ring).ellipse((0, 0, ring_size, ring_size), fill=(250, 204, 21, 255))
             ring.paste(logo, (border, border), mask)
 
-            # Page ke Right Side (Top-Right) par paste karein
             bg_img.paste(ring, (W - ring_size - 32, 28), ring)
             print(f"✅ Large Logo placed on Right Side: {img_files[0]}")
         except Exception as e:
             print(f"⚠️ Logo paste error: {e}")
 
-    # 3. GitHub par save & push karke asli <img> tag return karein (Homepage + Telegram preview ke liye)
+    # 5. GitHub par save & push karke asli <img> tag return karein
     img_url = save_and_push_banner_image(bg_img, alt_text)
     if img_url:
         return (
