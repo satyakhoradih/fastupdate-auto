@@ -302,7 +302,8 @@ def verify_url_working(url):
         print(f"❌ Unreachable Link skipped: {url} ({e})")
         return False
 
-
+def extract_years(text):
+    return set(re.findall(r"\b(202[3-9])\b", str(text)))
 def research_and_verify_official_links(client, title, page_text, extracted_links):
     research_prompt = f"""
     You are an Official Indian Government Job Link Researcher.
@@ -312,14 +313,21 @@ def research_and_verify_official_links(client, title, page_text, extracted_links
     ALLOWED STANDARD LINK LABELS (Pick ONLY genuinely APPLICABLE ones):
     {json.dumps(STANDARD_LINK_TYPES, ensure_ascii=False)}
 
-    INSTRUCTIONS:
-    1. Map valid extracted official links to the exact label from ALLOWED STANDARD LINK LABELS.
-    2. Use Google Search to find any MISSING applicable official links (.gov.in, .nic.in, .org.in, .edu.in, official bank/board portals).
-    3. ONLY include labels that actually apply to this specific post right now. No unapplicable or competitor links.
-    4. Return ONLY a JSON array: [{{"label": "...", "url": "https://..."}}]
+    STRICT INSTRUCTIONS:
+    1. MANDATORY LINKS FOR RECRUITMENT POSTS: Always find and include exact official URLs for:
+       - "Apply Online" (or "Online Registration") at #1 position
+       - "Download Official Notification"
+       - "Check Syllabus" / "Check Exam Pattern" (if available as official PDF/page)
+       - "Official Website"
+       Use Google Search if any of these are missing from Extracted Links.
+    2. NO JUNK LINKS: NEVER include useless labels like "View Age Eligibility" or "View Physical Standards".
+    3. Use ONLY official domains (.gov.in, .nic.in, .org.in, .edu.in, official bank/board/exam portals). No competitor sites.
+    4. Return ONLY a JSON array: [{{"label": "Exact label from ALLOWED STANDARD LINK LABELS", "url": "https://..."}}]
     """
     verified_links = []
     seen_urls = set()
+    junk_words = ["view age", "view physical", "view eligibility"]
+
     try:
         res = generate_with_retry(
             client=client,
@@ -339,7 +347,12 @@ def research_and_verify_official_links(client, title, page_text, extracted_links
         for item in candidates:
             lbl = str(item.get("label", "")).strip()
             u = str(item.get("url", "")).strip()
-            if lbl and u and u not in seen_urls and verify_url_working(u):
+            if not lbl or not u or u in seen_urls:
+                continue
+            if any(jw in lbl.lower() for jw in junk_words):
+                continue
+            is_mandatory = any(k in lbl.lower() for k in ["apply", "registration", "notification", "syllabus", "official website"])
+            if verify_url_working(u) or (is_mandatory and u.startswith("http") and not any(s in u.lower() for s in SKIP_LINK_DOMAINS)):
                 seen_urls.add(u)
                 verified_links.append({"label": lbl, "url": u})
     except Exception as e:
@@ -347,17 +360,17 @@ def research_and_verify_official_links(client, title, page_text, extracted_links
 
     if len(verified_links) < 2:
         for item in extracted_links:
+            lbl = str(item.get("label", "Official Link")).strip()
             u = item.get("url", "").strip()
+            if any(jw in lbl.lower() for jw in junk_words):
+                continue
             if u and u not in seen_urls and verify_url_working(u):
                 seen_urls.add(u)
-                verified_links.append({"label": item.get("label", "Official Link"), "url": u})
+                verified_links.append({"label": lbl, "url": u})
 
     print(f"✅ Total Verified Applicable Links: {len(verified_links)}")
     return verified_links
-def extract_years(text):
-    return set(re.findall(r"\b(202[3-9])\b", str(text)))
-
-
+    
 def get_core_tokens(text):
     words = re.findall(r"[a-zA-Z0-9]+", str(text).lower())
     return {w for w in words if len(w) >= 2 and w not in STOP_WORDS}
@@ -745,11 +758,12 @@ def main():
        - Never mention FreeJobAlert, SarkariResult, RojgarResult, or any other job portal anywhere in the post.
     3. NO MANUAL TOC BOX:
        - Do NOT create a manual Table of Contents box (`<div id="toc">`), because the Blogger theme automatically generates a clean TOC right after the intro paragraph from your `<h2>` headings.
-    4. ZERO FALSE / FAKE LINKS (EXTREMELY IMPORTANT):
-       - In the Important Links table, use ONLY the exact verified URLs provided in `Official Links Found on Page` below.
-       - Match each button's exact purpose (Apply Online, Notification PDF, Admit Card, Result, Official Website) to its exact extracted URL.
-       - NEVER invent, guess, or put `#` or broken links. If a link is not present in the extracted list, do not create a fake row for it.
-       - Always add the last two rows: `Join Telegram Channel` -> `{TG_CH}` and `Latest Sarkari Jobs Update` -> `{MY_SITE}`.
+   4. MANDATORY BILINGUAL IMPORTANT LINKS & SITE/TELEGRAM PLACEMENT:
+       - In the Important Links 2-column table, write EVERY link name in **Bilingual format (Hindi + English in brackets)** — e.g., `ऑनलाइन आवेदन करें (Apply Online)`, `आधिकारिक अधिसूचना (Download Official Notification)`, `सिलेबस एवं परीक्षा पैटर्न (Check Syllabus & Exam Pattern)`, `आधिकारिक वेबसाइट (Official Website)`.
+       - For any recruitment/form post, `ऑनलाइन आवेदन करें (Apply Online)` MUST be the **1st row** with a bright green button (`आवेदन करें`).
+       - NEVER include `{MY_SITE}` or `{TG_CH}` inside the Important Links table, and NEVER put them in the header.
+       - Instead, naturally place `{MY_SITE}` and Telegram (`{TG_CH}`) links **2 to 3 times inside the middle paragraphs** (for example, after Vacancy/Eligibility and after Selection Process as a short helpful note in Hindi).
+       - At the VERY BOTTOM of the post (after the FAQs section), add a clean **Footer Box** (`background:#f8fafc; border:2px solid #1e3a8a; border-radius:10px; padding:14px; margin-top:24px; text-align:center;`) with 2 buttons: `📲 टेलीग्राम चैनल से जुड़ें (Join Telegram)` -> `{TG_CH}` and `🌐 लेटेस्ट सरकारी जॉब्स (FastUpdate Home)` -> `{MY_SITE}`.
     5. COMPLETE SEO & 1200+ WORDS:
        - Include primary keyword (Exam/Department Name + Year + Online Form / Admit Card / Result / Notification) naturally in `post_title`, first 100 words, headings, and FAQs.
        - Include related Hindi + English LSI keywords (Eligibility, Last Date, Salary, Syllabus, Selection Process, Official Website).
