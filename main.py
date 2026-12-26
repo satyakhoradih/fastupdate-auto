@@ -9,7 +9,7 @@ from io import BytesIO
 from PIL import Image, ImageDraw
 from datetime import datetime, timezone
 from html import escape
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlparse, quote
 import requests
 import urllib3
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -41,7 +41,7 @@ IS_DRAFT = False  # Live publish + Auto-Update + Telegram + Indexing ke liye Fal
 POSTED_FILE = "posted.json"
 PROMPT_FILE = "prompt.txt"
 
-# Fast & active primary model (404 waste hataya gaya)
+# Fast & active primary model
 MODEL_NAME = "gemini-3.5-flash-lite"
 FALLBACK_MODELS = [
     "gemini-3.5-flash-lite",
@@ -288,17 +288,21 @@ def verify_url_working(url):
     u_low = url.lower()
     if any(skip in u_low for skip in SKIP_LINK_DOMAINS) or "fastupdatebyshivam" in u_low:
         return False
+    is_gov = any(d in u_low for d in [".gov.in", ".nic.in", ".edu.in", ".org.in", ".ac.in"])
     try:
         res = requests.get(url, headers=HEADERS, timeout=10, allow_redirects=True, stream=True, verify=False)
         status = res.status_code
         res.close()
         if status < 400:
             return True
-        if status == 403 and any(d in u_low for d in [".gov.in", ".nic.in", ".edu.in", ".org.in", ".ac.in"]):
+        if status == 403 and is_gov:
             return True
         print(f"❌ Dead/Invalid Link skipped ({status}): {url}")
         return False
     except Exception as e:
+        if is_gov:
+            print(f"⚠️ Govt site timeout from US server, keeping official link: {url}")
+            return True
         print(f"❌ Unreachable Link skipped: {url} ({e})")
         return False
 
@@ -552,19 +556,17 @@ def build_post_banner_html(banner_info, alt_text):
     W, H_IMG = 1200, 630
     bg_img = None
 
-    # 1. Post ke anusar AI se professional tasveer generate karein
+    # 1. Post ke anusar AI se professional tasveer generate karein (100% Free Pollinations AI)
     try:
-        client = genai.Client(api_key=GEMINI_API_KEY)
         img_prompt = get_topic_image_prompt(alt_text)
-        res = client.models.generate_images(
-            model="imagen-3.0-generate-002",
-            prompt=img_prompt,
-            config=types.GenerateImagesConfig(number_of_images=1, aspect_ratio="16:9"),
-        )
-        if res.generated_images:
-            img_bytes = res.generated_images[0].image.image_bytes
-            bg_img = Image.open(BytesIO(img_bytes)).convert("RGBA").resize((W, H_IMG), Image.Resampling.LANCZOS)
-            print("🎨 AI Topic Image generated successfully!")
+        seed = random.randint(1, 999999)
+        pollinations_url = f"https://image.pollinations.ai/prompt/{quote(img_prompt)}?width={W}&height={H_IMG}&nologo=true&seed={seed}"
+        img_res = requests.get(pollinations_url, headers=HEADERS, timeout=45)
+        if img_res.status_code == 200 and len(img_res.content) > 5000:
+            bg_img = Image.open(BytesIO(img_res.content)).convert("RGBA").resize((W, H_IMG), Image.Resampling.LANCZOS)
+            print("🎨 AI Topic Image generated successfully via Pollinations!")
+        else:
+            print(f"⚠️ Pollinations status {img_res.status_code}, using clean fallback.")
     except Exception as e:
         print(f"⚠️ AI Image fallback (clean theme banner use ho raha hai): {e}")
 
