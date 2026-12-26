@@ -4,6 +4,9 @@ import re
 import time
 import random
 import base64
+import subprocess
+from io import BytesIO
+from PIL import Image, ImageDraw
 from datetime import datetime, timezone
 from html import escape
 from urllib.parse import urljoin, urlparse
@@ -495,62 +498,121 @@ def clean_banner_text(text, max_chars):
     return out or text[:max_chars]
 
 
-def build_post_banner_html(banner_info, alt_text):
-    line1 = escape(clean_banner_text(banner_info.get("line1", "SARKARI NAUKRI 2026"), 28))
-    line2 = escape(clean_banner_text(banner_info.get("line2", "नई भर्ती अपडेट"), 32))
-    highlight = escape(clean_banner_text(banner_info.get("highlight", "ऑनलाइन आवेदन"), 26))
-    bottom_date = escape(clean_banner_text(banner_info.get("bottom_date", "आवेदन प्रक्रिया शुरू"), 36))
-
-    f1 = 62 if len(line1) <= 20 else 50
-    f2 = 52 if len(line2) <= 22 else 42
-    f3 = 58 if len(highlight) <= 20 else 46
-
-    logo_uri = load_logo_data_uri()
-    if logo_uri:
-        logo_svg = (
-            f'<circle cx="115" cy="92" r="49" fill="#facc15"/>'
-            f'<image href="{logo_uri}" x="69" y="46" width="92" height="92" '
-            f'clip-path="url(#logoClip)" preserveAspectRatio="xMidYMid slice"/>'
-        )
+def get_topic_image_prompt(alt_text):
+    t = str(alt_text).lower()
+    if any(k in t for k in ["police", "si ", "sub inspector", "constable", "daroga", "rpf", "cisf", "bsf", "crpf"]):
+        scene = "confident Indian Police Sub-Inspector officer in khaki uniform with peaked cap and two stars on shoulder, Indian police station and tricolor flag softly blurred in background"
+    elif any(k in t for k in ["teacher", "tgt", "pgt", "prt", "tet", "ctet", "shikshak", "kvs", "nvs", "emrs"]):
+        scene = "professional Indian school teacher standing in a bright modern classroom with blackboard and students softly blurred in background"
+    elif any(k in t for k in ["railway", "rrb", "ntpc", "alp", "group d", "loco"]):
+        scene = "modern Indian Railways Vande Bharat express train at a clean railway station, bright dramatic morning lighting"
+    elif any(k in t for k in ["bank", "ibps", "sbi", "rbi", "clerk", "po "]):
+        scene = "modern Indian corporate bank building and professional young Indian banking officer working on laptop"
+    elif any(k in t for k in ["army", "navy", "airforce", "agniveer", "nda", "cds"]):
+        scene = "proud Indian Army soldiers in uniform with Indian national flag flying high in golden sunlight"
+    elif any(k in t for k in ["yojana", "kisan", "pm ", "awas", "ration", "pension", "mahila", "scholarship", "chhatravritti"]):
+        if any(m in t for m in ["mahila", "ladli", "beti", "women", "lakhpati"]):
+            scene = "smiling rural Indian women holding official scheme passbook in warm sunlight, vibrant government welfare theme"
+        elif any(k in t for k in ["kisan", "farmer", "fasal", "krishi"]):
+            scene = "happy Indian farmer in lush green agricultural field during golden sunrise, government agriculture scheme theme"
+        else:
+            scene = "smiling Indian college students holding books and laptop on campus, bright educational scholarship theme"
     else:
-        logo_svg = (
-            '<circle cx="115" cy="92" r="44" fill="#091512" stroke="#facc15" stroke-width="4"/>'
-            '<text x="115" y="88" text-anchor="middle" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="900">FAST</text>'
-            '<text x="115" y="108" text-anchor="middle" fill="#facc15" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="800">UPDATE</text>'
-        )
+        scene = "Indian government recruitment exam hall and proud young Indian graduate holding official appointment file with India Gate softly blurred in background"
 
-    svg = (
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" role="img" aria-label="{escape(alt_text)}" '
-        f'style="width:100%; max-width:820px; height:auto; border-radius:12px; box-shadow:0 8px 20px rgba(0,0,0,0.18); display:block; margin:0 auto;">'
-        '<defs>'
-        '<linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">'
-        '<stop offset="0%" stop-color="#0f2924"/>'
-        '<stop offset="55%" stop-color="#173b34"/>'
-        '<stop offset="100%" stop-color="#0b1f1b"/>'
-        '</linearGradient>'
-        '<linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">'
-        '<stop offset="0%" stop-color="#facc15"/>'
-        '<stop offset="100%" stop-color="#eab308"/>'
-        '</linearGradient>'
-        '<clipPath id="logoClip"><circle cx="115" cy="92" r="46"/></clipPath>'
-        '</defs>'
-        '<rect width="1200" height="630" fill="url(#bg)"/>'
-        '<circle cx="180" cy="260" r="240" fill="#ffffff" fill-opacity="0.04"/>'
-        '<circle cx="1100" cy="120" r="180" fill="#facc15" fill-opacity="0.06"/>'
-        '<rect x="0" y="0" width="18" height="630" fill="url(#accent)"/>'
-        f'{logo_svg}'
-        '<text x="185" y="104" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif" font-size="38" font-weight="800">Fast Update <tspan fill="#facc15">by Shivam</tspan></text>'
-        f'<text x="80" y="245" fill="#ffffff" font-family="Segoe UI, Noto Sans Devanagari, Arial, sans-serif" font-size="{f1}" font-weight="900">{line1}</text>'
-        f'<text x="80" y="335" fill="#f1f5f9" font-family="Noto Sans Devanagari, Segoe UI, Arial, sans-serif" font-size="{f2}" font-weight="800">{line2}</text>'
-        f'<text x="80" y="438" fill="#facc15" font-family="Noto Sans Devanagari, Segoe UI, Arial, sans-serif" font-size="{f3}" font-weight="900">{highlight}</text>'
-        '<rect x="0" y="510" width="1200" height="5" fill="url(#accent)"/>'
-        '<rect x="0" y="515" width="1200" height="115" fill="#091916"/>'
-        f'<text x="65" y="585" fill="#ffffff" font-family="Noto Sans Devanagari, Segoe UI, Arial, sans-serif" font-size="34" font-weight="700">{bottom_date}</text>'
-        '<text x="1135" y="585" text-anchor="end" fill="#fde047" font-family="Segoe UI, Arial, sans-serif" font-size="34" font-weight="800">fastupdatebyshivam.in</text>'
-        '</svg>'
+    return (
+        f"High-CTR professional YouTube/News thumbnail background photo for an Indian government update: {scene}. "
+        "Ultra-realistic editorial photography, sharp focus on left and center, clean dark gradient space on top-right corner, "
+        "vibrant cinematic lighting, 16:9 widescreen, NO text, NO letters, NO watermark."
     )
 
-    return f'<div style="text-align:center; margin:24px 0;">{svg}</div>'
+
+def save_and_push_banner_image(img_pil, slug_text):
+    os.makedirs("banners", exist_ok=True)
+    safe_slug = re.sub(r"[^a-z0-9]+", "-", str(slug_text).lower()).strip("-")[:45] or "update"
+    fname = f"{safe_slug}-{int(time.time())}.jpg"
+    fpath = os.path.join("banners", fname)
+    img_pil.convert("RGB").save(fpath, "JPEG", quality=88, optimize=True)
+
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    if repo:
+        try:
+            subprocess.run(["git", "config", "user.name", "github-actions[bot]"], check=False)
+            subprocess.run(["git", "config", "user.email", "github-actions[bot]@users.noreply.github.com"], check=False)
+            subprocess.run(["git", "add", fpath], check=True)
+            subprocess.run(["git", "commit", "-m", f"Add banner {fname}"], check=False)
+            subprocess.run(["git", "push"], check=True)
+            img_url = f"https://raw.githubusercontent.com/{repo}/main/banners/{fname}"
+            print(f"✅ Banner image live on GitHub: {img_url}")
+            return img_url
+        except Exception as e:
+            print(f"⚠️ Git push banner error: {e}")
+    return None
+
+
+def build_post_banner_html(banner_info, alt_text):
+    W, H_IMG = 1200, 630
+    bg_img = None
+
+    # 1. Post ke anusar AI se professional tasveer generate karein
+    try:
+        client = genai.Client(api_key=GEMINI_API_KEY)
+        img_prompt = get_topic_image_prompt(alt_text)
+        res = client.models.generate_images(
+            model="imagen-3.0-generate-002",
+            prompt=img_prompt,
+            config=types.GenerateImagesConfig(number_of_images=1, aspect_ratio="16:9"),
+        )
+        if res.generated_images:
+            img_bytes = res.generated_images[0].image.image_bytes
+            bg_img = Image.open(BytesIO(img_bytes)).convert("RGBA").resize((W, H_IMG), Image.Resampling.LANCZOS)
+            print("🎨 AI Topic Image generated successfully!")
+    except Exception as e:
+        print(f"⚠️ AI Image fallback (clean theme banner use ho raha hai): {e}")
+
+    if bg_img is None:
+        bg_img = Image.new("RGBA", (W, H_IMG), (15, 41, 36, 255))
+
+    # 2. Right side mein BADA gol logo lagayein (170x170 px)
+    img_files = []
+    for root, dirs, files in os.walk("."):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d != "banners"]
+        for f in files:
+            if f.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+                img_files.append(os.path.join(root, f))
+    img_files.sort(key=lambda x: (0 if "logo" in os.path.basename(x).lower() else 1, x.lower()))
+
+    if img_files:
+        try:
+            logo = Image.open(img_files[0]).convert("RGBA")
+            logo_size = 170  # Pehle se kaafi bada size
+            logo = logo.resize((logo_size, logo_size), Image.Resampling.LANCZOS)
+
+            mask = Image.new("L", (logo_size, logo_size), 0)
+            ImageDraw.Draw(mask).ellipse((0, 0, logo_size, logo_size), fill=255)
+
+            border = 8
+            ring_size = logo_size + border * 2
+            ring = Image.new("RGBA", (ring_size, ring_size), (0, 0, 0, 0))
+            ImageDraw.Draw(ring).ellipse((0, 0, ring_size, ring_size), fill=(250, 204, 21, 255))
+            ring.paste(logo, (border, border), mask)
+
+            # Page ke Right Side (Top-Right) par paste karein
+            bg_img.paste(ring, (W - ring_size - 32, 28), ring)
+            print(f"✅ Large Logo placed on Right Side: {img_files[0]}")
+        except Exception as e:
+            print(f"⚠️ Logo paste error: {e}")
+
+    # 3. GitHub par save & push karke asli <img> tag return karein (Homepage + Telegram preview ke liye)
+    img_url = save_and_push_banner_image(bg_img, alt_text)
+    if img_url:
+        return (
+            f'<div style="text-align:center; margin:20px 0;">'
+            f'<img src="{img_url}" alt="{escape(alt_text)}" width="1200" height="630" '
+            f'style="width:100%; max-width:820px; height:auto; border-radius:12px; box-shadow:0 8px 20px rgba(0,0,0,0.18); display:block; margin:0 auto;" />'
+            f'</div>'
+        )
+    return ""
 
 
 def insert_banner_in_middle(html_content, banner_html):
