@@ -282,6 +282,44 @@ def fetch_page_data(url):
         return "", []
 
 
+def is_post_fresh_and_valid(client, title, page_text):
+    """Check karta hai ki update aaj se max 2-3 din purana hai ya nahi, aur exam/last date nikal to nahi chuki."""
+    today_str = datetime.now().strftime("%d %B %Y")
+    fresh_prompt = f"""
+    Today's Date: {today_str}
+    You are a strict Indian Govt Job Freshness & Expiry Checker.
+    Analyze the Title and Page Text below and decide whether to ALLOW or REJECT this post.
+
+    STRICT RULES:
+    1. MAX 3 DAYS FRESHNESS: The latest update, release date, or post update date on this page MUST be within the last 3 days from {today_str} (today, yesterday, 2 days ago, or 3 days ago). If the latest update/release is older than 3 days, return "REJECT".
+    2. EXPIRED ADMIT CARD / EXAM CITY: If this is an Admit Card, Hall Ticket, or Exam City post and the Exam Date has ALREADY PASSED (before {today_str}), return "REJECT" immediately!
+    3. EXPIRED ONLINE FORM: If this is a Recruitment / Online Form post and the Application Last Date has ALREADY PASSED (before {today_str}), return "REJECT" immediately!
+    4. ALLOW ONLY if there is a genuine, confirmed update/release within the last 3 days from {today_str} AND the relevant Exam Date / Last Date is NOT expired.
+
+    Title: {title}
+    Page Text:
+    {page_text[:3500]}
+
+    Return ONLY valid JSON:
+    {{"status": "ALLOW" or "REJECT", "reason": "1-line reason with exact date found"}}
+    """
+    try:
+        res = generate_with_retry(
+            client=client,
+            model=MODEL_NAME,
+            contents=fresh_prompt,
+            config=types.GenerateContentConfig(temperature=0.0, max_output_tokens=150),
+            max_retries=2,
+            wait_seconds=20,
+        )
+        verdict = extract_json(res.text)
+        print(f"⏱️ 3-Day Freshness Check: {verdict}")
+        return str(verdict.get("status", "REJECT")).strip().upper() == "ALLOW"
+    except Exception as e:
+        print(f"⚠️ Freshness check error (skipping to be safe): {e}")
+        return False
+
+
 def verify_url_working(url):
     if not url or not str(url).startswith(("http://", "https://")):
         return False
@@ -739,9 +777,9 @@ def main():
     token = get_google_access_token()
     existing_posts = get_recent_blogger_posts(token)
 
-    # Agar pehla link duplicate ya purana nikle to turant agla naya link uthayega (max 5 attempts)
-    for attempt in range(1, 6):
-        print(f"\n🔄 --- Attempt {attempt}/5 ---")
+    # Max 10 attempts taaki purani/expired/duplicate posts skip karke 2-3 din wala taza update mil sake
+    for attempt in range(1, 11):
+        print(f"\n🔄 --- Attempt {attempt}/10 ---")
         chosen = fetch_best_new_link(posted_urls)
         if not chosen:
             print("Koi naya valid job/result update nahi mila.")
@@ -759,6 +797,13 @@ def main():
         cur_yr = datetime.now().year
         if str(cur_yr) not in page_text and str(cur_yr + 1) not in page_text:
             print(f"⏭️ Dead/Purana post skip kiya: {chosen['title']} — Agla link check kar rahe hain...")
+            posted_urls.append(chosen["url"])
+            save_posted(posted_urls)
+            continue
+
+        # Strict 2-3 Day Freshness & Expired Exam/Last-Date Check
+        if not is_post_fresh_and_valid(client, chosen["title"], page_text):
+            print(f"⏭️ Purana (>3 din) ya Expired Exam/Date post skip kiya: {chosen['title']}")
             posted_urls.append(chosen["url"])
             save_posted(posted_urls)
             continue
