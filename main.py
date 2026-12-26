@@ -375,88 +375,49 @@ def get_core_tokens(text):
     words = re.findall(r"[a-zA-Z0-9]+", str(text).lower())
     return {w for w in words if len(w) >= 2 and w not in STOP_WORDS}
 
-
 def find_candidate_post(new_title, existing_posts):
     new_tokens = get_core_tokens(new_title)
-    new_years = extract_years(new_title)
     if len(new_tokens) < 2:
         return None
-
-    best_match = None
-    best_score = 0.0
-
+    best_match, best_score = None, 0.0
     for post in existing_posts:
-        old_title = post.get("title", "")
-        old_years = extract_years(old_title)
-
-        if new_years and old_years and new_years.isdisjoint(old_years):
-            continue
-
-        old_tokens = get_core_tokens(old_title)
+        old_tokens = get_core_tokens(post.get("title", ""))
         if not old_tokens:
             continue
         common = new_tokens.intersection(old_tokens)
-        min_len = min(len(new_tokens), len(old_tokens))
-        score = len(common) / min_len if min_len > 0 else 0.0
-
-        if len(common) >= 2 and score >= 0.65 and score > best_score:
-            best_score = score
-            best_match = post
-
+        score = len(common) / min(len(new_tokens), len(old_tokens))
+        if len(common) >= 2 and score >= 0.60 and score > best_score:
+            best_score, best_match = score, post
     return best_match
-
-
-def get_post_plain_text(token, post_id):
-    url = f"{H}{G_API}/blogger/v3/blogs/{BLOG_ID}/posts/{post_id}?fields=title,published,content"
-    headers = {"Authorization": f"Bearer {token}"}
-    res = requests.get(url, headers=headers, timeout=20)
-    if res.status_code == 200:
-        data = res.json()
-        soup = BeautifulSoup(data.get("content", ""), "html.parser")
-        plain = soup.get_text(" ", strip=True)[:2500]
-        return data.get("published", ""), plain
-    return "", ""
 
 
 def verify_same_recruitment_with_ai(client, new_title, new_text, old_title, old_published, old_text):
     check_prompt = f"""
-    You are a strict Indian Govt Job Verification Expert. Compare the OLD BLOG POST and NEW UPDATE below.
-    Determine with 100% accuracy whether the NEW UPDATE belongs to the EXACT SAME recruitment cycle (e.g., its Admit Card, Answer Key, Result, Exam Date, or Corrigendum) OR if it is a NEW/DIFFERENT recruitment.
+    Compare OLD POST and NEW PAGE using 7 PARAMETERS:
+    1. Organization/Board, 2. Post Name, 3. Total Vacancies, 4. Start Date, 5. Closing Date, 6. Advt No., 7. Current Stage (Form/Admit Card/Answer Key/Result/Notice).
 
-    EXTREME RULES:
-    1. YEAR CHECK: If old recruitment is 2025 and new is 2026, `is_same_recruitment` MUST be `false`.
-    2. SAME YEAR DIFFERENT RECRUITMENT: If both are from the same year (e.g., 2026), but Post Name, Total Vacancies, Advertisement Number, or Online Apply Dates are different, it is a NEW recruitment -> `is_same_recruitment: false`.
-    3. UPDATE CHECK: Return `true` ONLY if it is 100% confirmed to be the exact same recruitment cycle's Admit Card / Answer Key / Result / Exam Date / Last Date Extension.
+    RULES (Choose ONE action):
+    - "SKIP_DUPLICATE": Most parameters (Board, Post, Vacancies, Start/Closing Dates) MATCH (even if title says 2026 vs 2027) AND there is NO new update/stage.
+    - "UPDATE_EXISTING": Same recruitment (parameters match) AND there IS a genuinely NEW update (Admit Card, Exam Date, Answer Key, Result, Extended Date, Corrigendum).
+    - "CREATE_NEW": Different recruitment (different Vacancies, Dates, or Post).
 
-    OLD POST:
-    Title: {old_title}
-    Published: {old_published}
-    Content Snippet: {old_text}
-
-    NEW UPDATE:
-    Title: {new_title}
-    Content Snippet: {new_text[:2500]}
-
-    Return ONLY valid JSON:
-    {{"is_same_recruitment": true or false, "reason": "1-line reason"}}
+    OLD POST: Title: {old_title} | Published: {old_published} | Text: {old_text}
+    NEW PAGE: Title: {new_title} | Text: {new_text[:3000]}
+    Return ONLY JSON: {{"action": "SKIP_DUPLICATE" or "UPDATE_EXISTING" or "CREATE_NEW", "reason": "1-line"}}
     """
     try:
         res = generate_with_retry(
-            client=client,
-            model=MODEL_NAME,
-            contents=check_prompt,
+            client=client, model=MODEL_NAME, contents=check_prompt,
             config=types.GenerateContentConfig(temperature=0.0, max_output_tokens=200),
-            max_retries=2,
-            wait_seconds=30,
+            max_retries=2, wait_seconds=30,
         )
         verdict = extract_json(res.text)
-        print(f"🔍 AI Verification Result: {verdict}")
-        return bool(verdict.get("is_same_recruitment", False))
+        print(f"🔍 7-Parameter Check: {verdict}")
+        return str(verdict.get("action", "CREATE_NEW")).strip().upper()
     except Exception as e:
-        print(f"⚠️ Verification error (defaulting to New Post for safety): {e}")
-        return False
-
-
+        print(f"⚠️ Check error: {e}")
+        return "CREATE_NEW"
+        
 def detect_update_labels(title, existing_labels, new_labels):
     t_low = title.lower()
     merged = list(existing_labels or []) + list(new_labels or [])
@@ -708,7 +669,12 @@ def main():
         posted_urls.append(chosen["url"])
         save_posted(posted_urls)
         return
-
+cur_yr = datetime.now().year
+    if str(cur_yr) not in page_text and str(cur_yr + 1) not in page_text:
+        print(f"⏭️ Dead/Purana post skip kiya: {chosen['title']}")
+        posted_urls.append(chosen["url"])
+        save_posted(posted_urls)
+        return
     client = genai.Client(api_key=GEMINI_API_KEY)
     token = get_google_access_token()
     existing_posts = get_recent_blogger_posts(token)
@@ -717,17 +683,22 @@ def main():
     # Layer 1 + Layer 2 Strict Verification
     candidate = find_candidate_post(chosen["title"], existing_posts)
     matched_post = None
-    if candidate:
-        print(f"🔎 Potential match mila: '{candidate['title']}' — Ab Year, Pad aur Dates verify kar rahe hain...")
+   if candidate:
+        print(f"🔎 Match mila: '{candidate['title']}' — 7 parameters check ho rahe hain...")
         old_pub, old_plain = get_post_plain_text(token, candidate["id"])
-        is_same = verify_same_recruitment_with_ai(
+        action = verify_same_recruitment_with_ai(
             client, chosen["title"], page_text, candidate["title"], old_pub, old_plain
         )
-        if is_same:
+        if action == "SKIP_DUPLICATE":
+            print("⏭️ EXACT DUPLICATE (Same Dates/Vacancy, koi naya update nahi) — SKIPPED!")
+            posted_urls.append(chosen["url"])
+            save_posted(posted_urls)
+            return
+        elif action == "UPDATE_EXISTING":
             matched_post = candidate
-            print(f"🔄 Confirmed SAME Recruitment! Updating Post ID: {matched_post['id']}")
+            print(f"🔄 Confirmed NEW UPDATE! Updating Post ID: {matched_post['id']}")
         else:
-            print("🆕 Verified as DIFFERENT/NEW Recruitment! Creating a fresh post.")
+            print("🆕 Verified DIFFERENT Recruitment! Creating fresh post.")
 
     if matched_post:
         update_note = (
@@ -780,8 +751,8 @@ def main():
          `<h2 style="background:linear-gradient(90deg,#5b21b6,#7c3aed); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">👤 आयु सीमा एवं छूट (Age Limit & Relaxation)</h2>`
        - **6th Section — Vacancy & Eligibility:**
          `<h2 style="background:linear-gradient(90deg,#115e59,#0d9488); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">📊 पदों का विवरण एवं योग्यता (Vacancy & Eligibility)</h2>` (Detailed Table)
-       - **7th Section — Salary & Pay Scale:**
-         `<h2 style="background:linear-gradient(90deg,#9f1239,#e11d48); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">💸 वेतनमान एवं भत्ते (Salary & Pay Scale)</h2>` (Table)
+      - **7th Section — Salary, Basic Pay & Gross Salary:** 
+         `<h2 style="background:linear-gradient(90deg,#9f1239,#e11d48); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">💸 वेतनमान एवं ग्रॉस सैलरी (Salary & Gross Salary)</h2>` (Detailed Table MUST include: **मूल वेतन (Basic Pay)**, **पे लेवल (Pay Level)**, **भत्ते (DA, HRA, TA Allowances)**, **अनुमानित ग्रॉस सैलरी (Estimated Gross Salary)**, और **इन-हैंड सैलरी (In-Hand Salary)**)
        - **8th Section — Selection Process:**
          `<h2 style="background:linear-gradient(90deg,#3730a3,#4f46e5); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">✅ चयन प्रक्रिया (Selection Process)</h2>`
        - **9th Section — How to Apply / Download:**
