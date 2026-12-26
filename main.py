@@ -85,7 +85,7 @@ def scrape_details(url):
 
 def generate_seo_post(topic, raw_text, source_url):
     """Gemini API से SEO-स्ट्रक्चर्ड HTML पोस्ट जनरेट करता है।"""
-    gemini_url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key={GEMINI_API_KEY}"
+    gemini_url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={GEMINI_API_KEY}"
 
     svg_banner = """
     <div style="text-align:center;margin:20px 0;">
@@ -105,13 +105,17 @@ def generate_seo_post(topic, raw_text, source_url):
     टॉपिक: {topic}
     सोर्स डेटा: {raw_text}
 
-    नियम (सख्ती से पालन करें):
+    नियम और सटीक क्रम (सख्ती से पालन करें):
     1. केवल HTML बॉडी कंटेंट दें (कोई ```html या markdown टैग न लगाएँ)।
     2. पूरे पोस्ट का बेस फॉन्ट साइज 16px (`style="font-size:16px;line-height:1.7;"`) रखें।
-    3. शुरुआत में एक क्लीन Table of Contents (TOC) बॉक्स दें जिसके सभी एंकर लिंक (`#overview`, `#dates`, `#fees`, `#eligibility`, `#links`) सही से काम करें।
-    4. आर्टिकल के बीच में यह मिडल बैनर जरूर शामिल करें: {svg_banner}
-    5. सबसे नीचे **Important Links** के लिए 2-कॉलम की रिस्पॉन्सिव HTML टेबल बनाएँ (Column 1: Action, Column 2: Click Here लिंक - सोर्स लिंक: {source_url} और Telegram: [https://t.me/FastUpdateByShivam](https://t.me/FastUpdateByShivam))।
-    6. JSON में आउटपुट दें: {{"title": "SEO Title", "labels": ["Latest Job", "Sarkari Result"], "html": "Full HTML content", "summary": "2-line Hindi summary for Telegram"}}
+    3. आर्टिकल का क्रम बिल्कुल यही होना चाहिए:
+       - **पहला सेक्शन (परिचय / Intro):** जॉब/अपडेट के बारे में 2–3 लाइन का संक्षिप्त और आकर्षक परिचय।
+       - **दूसरा सेक्शन (Table of Contents - TOC):** परिचय (Intro) के ठीक तुरंत बाद एक क्लीन TOC बॉक्स बनाएँ। इसमें `#highlights`, `#dates`, `#fees`, `#eligibility`, `#links` के सही एंकर लिंक हों।
+       - **तीसरा सेक्शन (Highlights Table):** TOC बॉक्स के ठीक नीचे `id="highlights"` हेडिंग के साथ मुख्य जानकारी की एक रिस्पॉन्सिव Highlights टेबल बनाएँ (भर्ती बोर्ड, पद का नाम, कुल पद, आवेदन मोड, आधिकारिक वेबसाइट आदि)।
+       - **चौथा सेक्शन (विस्तृत जानकारी):** Important Dates (`id="dates"`), Application Fee (`id="fees"`), और Eligibility/Vacancy Details (`id="eligibility"`)।
+       - **मिडल बैनर:** विस्तृत जानकारी के बीच में यह मिडल बैनर जरूर शामिल करें: {svg_banner}
+       - **आखिरी सेक्शन (Important Links):** सबसे नीचे `id="links"` हेडिंग के साथ 2-कॉलम की रिस्पॉन्सिव HTML टेबल बनाएँ (Column 1: Action, Column 2: Click Here लिंक — सोर्स लिंक: {source_url} और Telegram: [https://t.me/FastUpdateByShivam](https://t.me/FastUpdateByShivam))।
+    4. JSON में आउटपुट दें: {{"title": "SEO Title", "labels": ["Latest Job", "Sarkari Result"], "html": "Full HTML content", "summary": "2-line Hindi summary for Telegram"}}
     """
 
     payload = {
