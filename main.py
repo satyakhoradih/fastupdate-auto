@@ -57,6 +57,7 @@ STANDARD_LINK_TYPES = [
     "Download Joining Letter", "Download Exam Calendar", "Download Application Form",
     "Check Beneficiary List", "Check Payment Status", "Official Website",
 ]
+
 # --- ENV VARIABLES ---
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 BLOG_ID = os.environ["BLOGGER_BLOG_ID"]
@@ -222,7 +223,6 @@ def fetch_best_new_link(posted_urls):
                     p_score = score_job_priority(title)
                     candidates.append({"title": title, "url": full_url, "score": p_score})
 
-            # 3 working sources scan ho jayein aur high-priority job mil jaye to aage badhein
             if scanned_ok >= 3 and any(c["score"] >= 3 for c in candidates):
                 break
         except Exception as e:
@@ -231,7 +231,6 @@ def fetch_best_new_link(posted_urls):
     if not candidates:
         return None
 
-    # Highest priority score wali bharti chunein
     candidates.sort(key=lambda x: x["score"], reverse=True)
     top_pick = candidates[0]
     print(f"🎯 Best Pick (Priority Score {top_pick['score']}): {top_pick['title']}")
@@ -250,7 +249,6 @@ def fetch_page_data(url):
         seen_hrefs = set()
         source_domain = urlparse(url).netloc.replace("www.", "")
 
-        # Pehle tables ke andar ke links nikalen (wahan exact label + link hota hai)
         all_anchors = soup.select("table a[href]") + soup.find_all("a", href=True)
 
         for a in all_anchors:
@@ -282,6 +280,7 @@ def fetch_page_data(url):
         print(f"Page read error: {e}")
         return "", []
 
+
 def verify_url_working(url):
     if not url or not str(url).startswith(("http://", "https://")):
         return False
@@ -302,8 +301,11 @@ def verify_url_working(url):
         print(f"❌ Unreachable Link skipped: {url} ({e})")
         return False
 
+
 def extract_years(text):
     return set(re.findall(r"\b(202[3-9])\b", str(text)))
+
+
 def research_and_verify_official_links(client, title, page_text, extracted_links):
     research_prompt = f"""
     You are an Official Indian Government Job Link Researcher.
@@ -370,10 +372,12 @@ def research_and_verify_official_links(client, title, page_text, extracted_links
 
     print(f"✅ Total Verified Applicable Links: {len(verified_links)}")
     return verified_links
-    
+
+
 def get_core_tokens(text):
     words = re.findall(r"[a-zA-Z0-9]+", str(text).lower())
     return {w for w in words if len(w) >= 2 and w not in STOP_WORDS}
+
 
 def find_candidate_post(new_title, existing_posts):
     new_tokens = get_core_tokens(new_title)
@@ -389,6 +393,18 @@ def find_candidate_post(new_title, existing_posts):
         if len(common) >= 2 and score >= 0.60 and score > best_score:
             best_score, best_match = score, post
     return best_match
+
+
+def get_post_plain_text(token, post_id):
+    url = f"{H}{G_API}/blogger/v3/blogs/{BLOG_ID}/posts/{post_id}?fields=title,published,content"
+    headers = {"Authorization": f"Bearer {token}"}
+    res = requests.get(url, headers=headers, timeout=20)
+    if res.status_code == 200:
+        data = res.json()
+        soup = BeautifulSoup(data.get("content", ""), "html.parser")
+        plain = soup.get_text(" ", strip=True)[:2500]
+        return data.get("published", ""), plain
+    return "", ""
 
 
 def verify_same_recruitment_with_ai(client, new_title, new_text, old_title, old_published, old_text):
@@ -417,7 +433,8 @@ def verify_same_recruitment_with_ai(client, new_title, new_text, old_title, old_
     except Exception as e:
         print(f"⚠️ Check error: {e}")
         return "CREATE_NEW"
-        
+
+
 def detect_update_labels(title, existing_labels, new_labels):
     t_low = title.lower()
     merged = list(existing_labels or []) + list(new_labels or [])
@@ -669,12 +686,14 @@ def main():
         posted_urls.append(chosen["url"])
         save_posted(posted_urls)
         return
-cur_yr = datetime.now().year
+
+    cur_yr = datetime.now().year
     if str(cur_yr) not in page_text and str(cur_yr + 1) not in page_text:
         print(f"⏭️ Dead/Purana post skip kiya: {chosen['title']}")
         posted_urls.append(chosen["url"])
         save_posted(posted_urls)
         return
+
     client = genai.Client(api_key=GEMINI_API_KEY)
     token = get_google_access_token()
     existing_posts = get_recent_blogger_posts(token)
@@ -683,7 +702,7 @@ cur_yr = datetime.now().year
     # Layer 1 + Layer 2 Strict Verification
     candidate = find_candidate_post(chosen["title"], existing_posts)
     matched_post = None
-   if candidate:
+    if candidate:
         print(f"🔎 Match mila: '{candidate['title']}' — 7 parameters check ho rahe hain...")
         old_pub, old_plain = get_post_plain_text(token, candidate["id"])
         action = verify_same_recruitment_with_ai(
@@ -729,7 +748,7 @@ cur_yr = datetime.now().year
        - Never mention FreeJobAlert, SarkariResult, RojgarResult, or any other job portal anywhere in the post.
     3. NO MANUAL TOC BOX:
        - Do NOT create a manual Table of Contents box (`<div id="toc">`), because the Blogger theme automatically generates a clean TOC right after the intro paragraph from your `<h2>` headings.
-   4. MANDATORY BILINGUAL IMPORTANT LINKS & SITE/TELEGRAM PLACEMENT:
+    4. MANDATORY BILINGUAL IMPORTANT LINKS & SITE/TELEGRAM PLACEMENT:
        - In the Important Links 2-column table, write EVERY link name in **Bilingual format (Hindi + English in brackets)** — e.g., `ऑनलाइन आवेदन करें (Apply Online)`, `आधिकारिक अधिसूचना (Download Official Notification)`, `सिलेबस एवं परीक्षा पैटर्न (Check Syllabus & Exam Pattern)`, `आधिकारिक वेबसाइट (Official Website)`.
        - For any recruitment/form post, `ऑनलाइन आवेदन करें (Apply Online)` MUST be the **1st row** with a bright green button (`आवेदन करें`).
        - NEVER include `{MY_SITE}` or `{TG_CH}` inside the Important Links table, and NEVER put them in the header.
@@ -751,7 +770,7 @@ cur_yr = datetime.now().year
          `<h2 style="background:linear-gradient(90deg,#5b21b6,#7c3aed); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">👤 आयु सीमा एवं छूट (Age Limit & Relaxation)</h2>`
        - **6th Section — Vacancy & Eligibility:**
          `<h2 style="background:linear-gradient(90deg,#115e59,#0d9488); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">📊 पदों का विवरण एवं योग्यता (Vacancy & Eligibility)</h2>` (Detailed Table)
-      - **7th Section — Salary, Basic Pay & Gross Salary:** 
+       - **7th Section — Salary, Basic Pay & Gross Salary:**
          `<h2 style="background:linear-gradient(90deg,#9f1239,#e11d48); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">💸 वेतनमान एवं ग्रॉस सैलरी (Salary & Gross Salary)</h2>` (Detailed Table MUST include: **मूल वेतन (Basic Pay)**, **पे लेवल (Pay Level)**, **भत्ते (DA, HRA, TA Allowances)**, **अनुमानित ग्रॉस सैलरी (Estimated Gross Salary)**, और **इन-हैंड सैलरी (In-Hand Salary)**)
        - **8th Section — Selection Process:**
          `<h2 style="background:linear-gradient(90deg,#3730a3,#4f46e5); color:#ffffff; padding:11px 16px; border-radius:8px; font-size:19px; font-weight:800; margin:24px 0 12px 0;">✅ चयन प्रक्रिया (Selection Process)</h2>`
