@@ -14,13 +14,19 @@ TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 
 H = "https://"
+G_API = ".".join(["www", "googleapis", "com"])
+G_OAUTH = ".".join(["oauth2", "googleapis", "com"])
+G_GEMINI = ".".join(["generativelanguage", "googleapis", "com"])
+G_INDEX = ".".join(["indexing", "googleapis", "com"])
+TG_API = ".".join(["api", "telegram", "org"])
+TG_CH = H + ".".join(["t", "me"]) + "/FastUpdateByShivam"
 
 SOURCES = [
-    H + "www.sarkariresult.com/",
-    H + "www.freejobalert.com/",
-    H + "www.rojgarresult.com/",
-    H + "sarkarijobfind.com/",
-    H + "www.allgovernmentjobs.in/"
+    H + ".".join(["www", "sarkariresult", "com"]) + "/",
+    H + ".".join(["www", "freejobalert", "com"]) + "/",
+    H + ".".join(["www", "rojgarresult", "com"]) + "/",
+    H + ".".join(["sarkarijobfind", "com"]) + "/",
+    H + ".".join(["www", "allgovernmentjobs", "in"]) + "/"
 ]
 
 HEADERS = {
@@ -30,7 +36,7 @@ HEADERS = {
 
 def get_google_access_token():
     """OAuth Refresh Token से नया Access Token (Blogger + Indexing दोनों के लिए) प्राप्त करता है।"""
-    url = H + "oauth2.googleapis.com/token"
+    url = f"{H}{G_OAUTH}/token"
     payload = {
         "client_id": BLOGGER_CLIENT_ID,
         "client_secret": BLOGGER_CLIENT_SECRET,
@@ -44,7 +50,7 @@ def get_google_access_token():
 
 def get_existing_titles(access_token):
     """डुप्लीकेट पोस्ट से बचने के लिए ब्लॉग के हालिया टाइटल्स लाता है।"""
-    url = f"{H}www.googleapis.com/blogger/v3/blogs/{BLOGGER_BLOG_ID}/posts?maxResults=50&fields=items(title)"
+    url = f"{H}{G_API}/blogger/v3/blogs/{BLOGGER_BLOG_ID}/posts?maxResults=50&fields=items(title)"
     headers = {"Authorization": f"Bearer {access_token}"}
     resp = requests.get(url, headers=headers, timeout=20)
     if resp.status_code == 200:
@@ -55,6 +61,9 @@ def get_existing_titles(access_token):
 
 def fetch_latest_notification(existing_titles):
     """सोर्स वेबसाइट्स से नई सरकारी नौकरी/रिजल्ट/एडमिट कार्ड अपडेट निकालता है।"""
+    ignore_words = ["android app", "ios app", "whatsapp", "telegram", "youtube", "privacy", "contact", "disclaimer", "home"]
+    keywords = ["online form", "recruitment", "vacancy", "admit card", "result", "bharti", "answer key"]
+
     for src in SOURCES:
         try:
             r = requests.get(src, headers=HEADERS, timeout=15)
@@ -62,10 +71,12 @@ def fetch_latest_notification(existing_titles):
             for a in soup.find_all("a", href=True):
                 title = a.get_text(strip=True)
                 href = a["href"]
+                t_low = title.lower()
                 if len(title) > 25 and href.startswith("http"):
-                    keywords = ["online form", "recruitment", "vacancy", "admit card", "result", "bharti"]
-                    if any(k in title.lower() for k in keywords):
-                        if not any(title.lower()[:25] in ex for ex in existing_titles):
+                    if any(ig in t_low for ig in ignore_words):
+                        continue
+                    if any(k in t_low for k in keywords):
+                        if not any(t_low[:25] in ex for ex in existing_titles):
                             return title, href
         except Exception as e:
             print(f"Source error ({src}): {e}")
@@ -87,22 +98,21 @@ def scrape_details(url):
 
 def generate_seo_post(topic, raw_text, source_url):
     """Gemini API से SEO-स्ट्रक्चर्ड HTML पोस्ट जनरेट करता है।"""
-    gemini_url = f"{H}generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={GEMINI_API_KEY}"
-    tg_link = H + "t.me/FastUpdateByShivam"
+    gemini_url = f"{H}{G_GEMINI}/v1beta/models/gemini-3.5-flash-lite:generateContent?key={GEMINI_API_KEY}"
 
     svg_banner = """
     <div style="text-align:center;margin:20px 0;">
       <svg width="100%" height="90" viewBox="0 0 600 90" xmlns="http://www.w3.org/2000/svg" style="max-width:600px;border-radius:10px;box-shadow:0 4px 10px rgba(0,0,0,0.12);">
         <defs><linearGradient id="fg" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" style="stop-color:#0f2027"/><stop offset="50%" style="stop-color:#203a43"/><stop offset="100%" style="stop-color:#2c5364"/></linearGradient></defs>
         <rect width="600" height="90" fill="url(#fg)" rx="10"/>
-        <text x="50%" y="42%" dominant-baseline="middle" text-anchor="middle" fill="#ffffff" font-family="Arial, sans-serif" font-size="24" font-weight="bold">FastUpdateByShivam.in</text>
+        <text x="50%" y="42%" dominant-baseline="middle" text-anchor="middle" fill="#ffffff" font-family="Arial, sans-serif" font-size="24" font-weight="bold">FastUpdateByShivam</text>
         <text x="50%" y="74%" dominant-baseline="middle" text-anchor="middle" fill="#ffd700" font-family="Arial, sans-serif" font-size="14">सरकारी नौकरी • एडमिट कार्ड • रिजल्ट • सबसे तेज़ अपडेट</text>
       </svg>
     </div>
     """
 
     prompt = f"""
-    आप fastupdatebyshivam.in के लिए एक अनुभवी हिंदी-अंग्रेज़ी (Hinglish) सरकारी नौकरी राइटर हैं।
+    आप FastUpdateByShivam के लिए एक अनुभवी हिंदी-अंग्रेज़ी (Hinglish) सरकारी नौकरी राइटर हैं।
     नीचे दी गई जानकारी के आधार पर एक क्लीन, SEO-फ्रेंडली HTML आर्टिकल लिखें:
 
     टॉपिक: {topic}
@@ -117,7 +127,7 @@ def generate_seo_post(topic, raw_text, source_url):
        - **तीसरा सेक्शन (Highlights Table):** TOC बॉक्स के ठीक नीचे `id="highlights"` हेडिंग के साथ मुख्य जानकारी की एक रिस्पॉन्सिव Highlights टेबल बनाएँ (भर्ती बोर्ड, पद का नाम, कुल पद, आवेदन मोड, आधिकारिक वेबसाइट आदि)।
        - **चौथा सेक्शन (विस्तृत जानकारी):** Important Dates (`id="dates"`), Application Fee (`id="fees"`), और Eligibility/Vacancy Details (`id="eligibility"`)।
        - **मिडल बैनर:** विस्तृत जानकारी के बीच में यह मिडल बैनर जरूर शामिल करें: {svg_banner}
-       - **आखिरी सेक्शन (Important Links):** सबसे नीचे `id="links"` हेडिंग के साथ 2-कॉलम की रिस्पॉन्सिव HTML टेबल बनाएँ (Column 1: Action, Column 2: Click Here लिंक — सोर्स लिंक: {source_url} और Telegram: {tg_link})।
+       - **आखिरी सेक्शन (Important Links):** सबसे नीचे `id="links"` हेडिंग के साथ 2-कॉलम की रिस्पॉन्सिव HTML टेबल बनाएँ (Column 1: Action, Column 2: Click Here लिंक — सोर्स लिंक: {source_url} और Telegram: {TG_CH})।
     4. JSON में आउटपुट दें: {{"title": "SEO Title", "labels": ["Latest Job", "Sarkari Result"], "html": "Full HTML content", "summary": "2-line Hindi summary for Telegram"}}
     """
 
@@ -133,7 +143,7 @@ def generate_seo_post(topic, raw_text, source_url):
 
 def publish_to_blogger(access_token, title, html_content, labels):
     """Blogger API v3 पर पोस्ट लाइव करता है।"""
-    url = f"{H}[www.googleapis.com/blogger/v3/blogs/](https://www.googleapis.com/blogger/v3/blogs/){BLOGGER_BLOG_ID}/posts/"
+    url = f"{H}{G_API}/blogger/v3/blogs/{BLOGGER_BLOG_ID}/posts/"
     headers = {
         "Authorization": f"Bearer {access_token}",
         "Content-Type": "application/json"
@@ -152,7 +162,7 @@ def publish_to_blogger(access_token, title, html_content, labels):
 
 def submit_to_google_indexing(access_token, post_url):
     """Google Search Console Indexing API को तुरंत इंडेक्सिंग रिक्वेस्ट भेजता है।"""
-    url = H + "[indexing.googleapis.com/v3/urlNotifications:publish](https://indexing.googleapis.com/v3/urlNotifications:publish)"
+    url = f"{H}{G_INDEX}/v3/urlNotifications:publish"
     headers = {
         "Authorization": f"Bearer {access_token}",
         "Content-Type": "application/json"
@@ -172,7 +182,7 @@ def send_to_telegram(title, summary, post_url):
     """Telegram Channel पर ऑटो-शेयर करता है।"""
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
         return
-    url = f"{H}api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+    url = f"{H}{TG_API}/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
     msg = (
         f"📢 <b>{title}</b>\n\n"
         f"{summary}\n\n"
@@ -221,3 +231,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    
