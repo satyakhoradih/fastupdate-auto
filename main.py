@@ -13,12 +13,14 @@ BLOGGER_REFRESH_TOKEN = os.environ.get("BLOGGER_REFRESH_TOKEN")
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 
+H = "https://"
+
 SOURCES = [
-    "https://www.sarkariresult.com/",
-    "https://www.freejobalert.com/",
-    "https://www.rojgarresult.com/",
-    "https://sarkarijobfind.com/",
-    "https://www.allgovernmentjobs.in/"
+    H + "www.sarkariresult.com/",
+    H + "www.freejobalert.com/",
+    H + "www.rojgarresult.com/",
+    H + "sarkarijobfind.com/",
+    H + "www.allgovernmentjobs.in/"
 ]
 
 HEADERS = {
@@ -28,7 +30,7 @@ HEADERS = {
 
 def get_google_access_token():
     """OAuth Refresh Token से नया Access Token (Blogger + Indexing दोनों के लिए) प्राप्त करता है।"""
-    url = "https://oauth2.googleapis.com/token"
+    url = H + "oauth2.googleapis.com/token"
     payload = {
         "client_id": BLOGGER_CLIENT_ID,
         "client_secret": BLOGGER_CLIENT_SECRET,
@@ -42,7 +44,7 @@ def get_google_access_token():
 
 def get_existing_titles(access_token):
     """डुप्लीकेट पोस्ट से बचने के लिए ब्लॉग के हालिया टाइटल्स लाता है।"""
-    url = f"https://www.googleapis.com/blogger/v3/blogs/{BLOGGER_BLOG_ID}/posts?maxResults=50&fields=items(title)"
+    url = f"{H}www.googleapis.com/blogger/v3/blogs/{BLOGGER_BLOG_ID}/posts?maxResults=50&fields=items(title)"
     headers = {"Authorization": f"Bearer {access_token}"}
     resp = requests.get(url, headers=headers, timeout=20)
     if resp.status_code == 200:
@@ -85,7 +87,8 @@ def scrape_details(url):
 
 def generate_seo_post(topic, raw_text, source_url):
     """Gemini API से SEO-स्ट्रक्चर्ड HTML पोस्ट जनरेट करता है।"""
-    gemini_url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={GEMINI_API_KEY}"
+    gemini_url = f"{H}generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={GEMINI_API_KEY}"
+    tg_link = H + "t.me/FastUpdateByShivam"
 
     svg_banner = """
     <div style="text-align:center;margin:20px 0;">
@@ -114,7 +117,7 @@ def generate_seo_post(topic, raw_text, source_url):
        - **तीसरा सेक्शन (Highlights Table):** TOC बॉक्स के ठीक नीचे `id="highlights"` हेडिंग के साथ मुख्य जानकारी की एक रिस्पॉन्सिव Highlights टेबल बनाएँ (भर्ती बोर्ड, पद का नाम, कुल पद, आवेदन मोड, आधिकारिक वेबसाइट आदि)।
        - **चौथा सेक्शन (विस्तृत जानकारी):** Important Dates (`id="dates"`), Application Fee (`id="fees"`), और Eligibility/Vacancy Details (`id="eligibility"`)।
        - **मिडल बैनर:** विस्तृत जानकारी के बीच में यह मिडल बैनर जरूर शामिल करें: {svg_banner}
-       - **आखिरी सेक्शन (Important Links):** सबसे नीचे `id="links"` हेडिंग के साथ 2-कॉलम की रिस्पॉन्सिव HTML टेबल बनाएँ (Column 1: Action, Column 2: Click Here लिंक — सोर्स लिंक: {source_url} और Telegram: [https://t.me/FastUpdateByShivam](https://t.me/FastUpdateByShivam))।
+       - **आखिरी सेक्शन (Important Links):** सबसे नीचे `id="links"` हेडिंग के साथ 2-कॉलम की रिस्पॉन्सिव HTML टेबल बनाएँ (Column 1: Action, Column 2: Click Here लिंक — सोर्स लिंक: {source_url} और Telegram: {tg_link})।
     4. JSON में आउटपुट दें: {{"title": "SEO Title", "labels": ["Latest Job", "Sarkari Result"], "html": "Full HTML content", "summary": "2-line Hindi summary for Telegram"}}
     """
 
@@ -130,7 +133,7 @@ def generate_seo_post(topic, raw_text, source_url):
 
 def publish_to_blogger(access_token, title, html_content, labels):
     """Blogger API v3 पर पोस्ट लाइव करता है।"""
-    url = f"[https://www.googleapis.com/blogger/v3/blogs/](https://www.googleapis.com/blogger/v3/blogs/){BLOGGER_BLOG_ID}/posts/"
+    url = f"{H}[www.googleapis.com/blogger/v3/blogs/](https://www.googleapis.com/blogger/v3/blogs/){BLOGGER_BLOG_ID}/posts/"
     headers = {
         "Authorization": f"Bearer {access_token}",
         "Content-Type": "application/json"
@@ -149,7 +152,7 @@ def publish_to_blogger(access_token, title, html_content, labels):
 
 def submit_to_google_indexing(access_token, post_url):
     """Google Search Console Indexing API को तुरंत इंडेक्सिंग रिक्वेस्ट भेजता है।"""
-    url = "[https://indexing.googleapis.com/v3/urlNotifications:publish](https://indexing.googleapis.com/v3/urlNotifications:publish)"
+    url = H + "[indexing.googleapis.com/v3/urlNotifications:publish](https://indexing.googleapis.com/v3/urlNotifications:publish)"
     headers = {
         "Authorization": f"Bearer {access_token}",
         "Content-Type": "application/json"
@@ -169,7 +172,7 @@ def send_to_telegram(title, summary, post_url):
     """Telegram Channel पर ऑटो-शेयर करता है।"""
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
         return
-    url = f"[https://api.telegram.org/bot](https://api.telegram.org/bot){TELEGRAM_BOT_TOKEN}/sendMessage"
+    url = f"{H}api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
     msg = (
         f"📢 <b>{title}</b>\n\n"
         f"{summary}\n\n"
@@ -218,4 +221,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-    
