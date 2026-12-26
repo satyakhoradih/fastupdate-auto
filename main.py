@@ -594,7 +594,19 @@ def save_and_push_banner_image(img_pil, slug_text):
             subprocess.run(["git", "commit", "-m", f"Add banner {fname}"], check=False)
             subprocess.run(["git", "push"], check=True)
             img_url = f"https://raw.githubusercontent.com/{repo}/main/banners/{fname}"
-            print(f"✅ Banner image live on GitHub: {img_url}")
+
+            # GitHub raw URL ke live hone ka wait karein (taaki Blogger homepage thumbnail pakka uthaye)
+            for _ in range(5):
+                time.sleep(3)
+                try:
+                    chk = requests.head(img_url, headers=HEADERS, timeout=8, allow_redirects=True)
+                    if chk.status_code == 200:
+                        print(f"✅ Banner image verified LIVE (200 OK) on GitHub: {img_url}")
+                        return img_url
+                except Exception:
+                    pass
+
+            print(f"✅ Banner image pushed to GitHub: {img_url}")
             return img_url
         except Exception as e:
             print(f"⚠️ Git push banner error: {e}")
@@ -675,8 +687,8 @@ def build_post_banner_html(banner_info, alt_text):
     f_badge = load_bold_font(34)
     f_foot = load_bold_font(28)
 
-    # Top Brand Tag
-    draw.rounded_rectangle([(52, 42), (430, 92)], radius=10, fill=(250, 204, 21, 255))
+    # Top Brand Tag (wider box so 'M' never cuts)
+    draw.rounded_rectangle([(52, 42), (485, 92)], radius=10, fill=(250, 204, 21, 255))
     draw.text((70, 52), "FAST UPDATE BY SHIVAM", font=f_brand, fill=(10, 25, 22, 255))
 
     # Main Recruitment Heading
@@ -722,16 +734,23 @@ def build_post_banner_html(banner_info, alt_text):
         except Exception as e:
             print(f"⚠️ Logo paste error: {e}")
 
-    # 5. GitHub par save & push karke asli <img> tag return karein
+    # 5. GitHub par save & push karke asli <img> tag + top thumbnail tag return karein
     img_url = save_and_push_banner_image(bg_img, alt_text)
     if img_url:
-        return (
-            f'<div style="text-align:center; margin:20px 0;">'
-            f'<img src="{img_url}" alt="{escape(alt_text)}" width="1200" height="630" '
+        visible_banner = (
+            f'<div class="separator" style="clear:both; text-align:center; margin:20px 0;">'
+            f'<a href="{img_url}" style="margin-left:1em; margin-right:1em;">'
+            f'<img border="0" src="{img_url}" alt="{escape(alt_text)}" width="1200" height="630" '
             f'style="width:100%; max-width:820px; height:auto; border-radius:12px; box-shadow:0 8px 20px rgba(0,0,0,0.18); display:block; margin:0 auto;" />'
+            f'</a></div>'
+        )
+        top_thumb = (
+            f'<div class="separator" style="display:none;">'
+            f'<a href="{img_url}"><img border="0" src="{img_url}" alt="{escape(alt_text)}" width="1200" height="630" /></a>'
             f'</div>'
         )
-    return ""
+        return visible_banner, top_thumb
+    return "", ""
 
 
 def insert_banner_in_middle(html_content, banner_html):
@@ -1014,7 +1033,7 @@ def main():
         )
 
         post_data = extract_json(gen_res.text)
-        banner_html = build_post_banner_html(post_data.get("banner", {}), post_data["post_title"])
+        banner_html, top_thumb_html = build_post_banner_html(post_data.get("banner", {}), post_data["post_title"])
 
         toc_fix_css = (
             "<style>"
@@ -1024,7 +1043,7 @@ def main():
         )
 
         clean_html = re.sub(r"\s*\n\s*", "", post_data["html_content"]).strip()
-        final_html = toc_fix_css + insert_banner_in_middle(clean_html, banner_html)
+        final_html = top_thumb_html + toc_fix_css + insert_banner_in_middle(clean_html, banner_html)
 
         if matched_post:
             final_labels = detect_update_labels(
