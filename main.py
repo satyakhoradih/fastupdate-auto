@@ -487,28 +487,56 @@ def verify_same_recruitment_with_ai(client, new_title, new_text, old_title, old_
 
 
 def detect_update_labels(title, existing_labels, new_labels):
-    t_low = title.lower()
-    merged = list(existing_labels or []) + list(new_labels or [])
+    """Post ke type ke hisaab se sirf wahi EXACT category label lagata hai (wrong/duplicate category hata deta hai)."""
+    t_low = f" {str(title).lower()} "
 
-    if "admit card" in t_low or "hall ticket" in t_low:
-        merged.append("Admit Card")
-    if "answer key" in t_low:
-        merged.append("Answer Key")
-    if "result" in t_low or "merit list" in t_low or "scorecard" in t_low:
-        merged.append("Result")
-    if "exam date" in t_low or "exam schedule" in t_low:
-        merged.append("Exam Date")
-    if "notice" in t_low or "corrigendum" in t_low:
-        merged.append("Latest Update")
+    # 1. Title ke aadhar par priority wise sirf EK sahi category tay karein
+    if any(k in t_low for k in ["final result", "merit list", "scorecard", "score card", "cutoff", "cut off", "selection list"]):
+        primary_cat = "Result"
+    elif any(k in t_low for k in ["admit card", "hall ticket", "exam city", "call letter", "interview letter"]):
+        primary_cat = "Admit Card"
+    elif any(k in t_low for k in ["answer key", "response sheet", "objection"]):
+        primary_cat = "Answer Key"
+    elif any(k in t_low for k in ["result", "marks"]):
+        primary_cat = "Result"
+    elif any(k in t_low for k in ["syllabus", "exam pattern"]):
+        primary_cat = "Syllabus"
+    elif any(k in t_low for k in ["admission", "counselling", "counseling", "seat allotment", "entrance"]):
+        primary_cat = "Admission"
+    elif any(k in t_low for k in ["scholarship", "chhatravritti"]):
+        primary_cat = "Scholarship"
+    elif any(k in t_low for k in ["exam date", "exam schedule", "exam calendar", "calendar"]):
+        primary_cat = "Exam Date"
+    else:
+        primary_cat = "Latest Jobs"
 
-    seen = set()
-    final_labels = []
-    for lbl in merged:
+    # Sabhi galat/generic labels block karein taaki Result/Admit Card galti se 'Sarkari Naukri' ya 'Latest Jobs' mein na jayein
+    blocked_labels = {
+        "sarkari naukri", "govt job", "govt jobs", "government job", "government jobs",
+        "latest job", "latest jobs", "latest update", "latest updates", "new update", "update",
+        "online form", "offline form", "recruitment", "vacancy", "vacancies", "bharti", "jobs", "job",
+        "notification", "result", "results", "admit card", "answer key", "syllabus",
+        "admission", "scholarship", "exam date", "exam schedule", "exam calendar",
+        "सरकारी नौकरी", "नवीनतम नौकरी", "नवीनतम अपडेट", "परीक्षा परिणाम", "प्रवेश पत्र", "उत्तर कुंजी",
+    }
+
+    final_labels = [primary_cat]
+    seen = {primary_cat.lower()}
+
+    # Optional: Board/State ka sirf 1 clean label (jaise "Punjab Police", "SSC", "RPSC")
+    # Agar sirf primary category label hi chahiye (koi Board/State label nahi), to niche wala 'for' loop hata dein
+    for lbl in (new_labels or []):
         clean = str(lbl).strip()
-        if clean and clean.lower() not in seen:
-            seen.add(clean.lower())
-            final_labels.append(clean)
-    return final_labels[:10]
+        if not clean:
+            continue
+        low = clean.lower()
+        if low in blocked_labels or low in seen:
+            continue
+        final_labels.append(clean)
+        seen.add(low)
+        break
+
+    return final_labels
 
 
 def load_logo_data_uri():
@@ -1010,7 +1038,7 @@ def main():
         IMPORTANT OUTPUT FORMAT:
         Return ONLY a valid JSON object with these 5 keys (no markdown backticks, no extra text):
         1. "post_title": SEO optimized Hindi-English Post Title
-        2. "labels": ["Latest Jobs" or "Admit Card" or "Result" or "Answer Key", "Sarkari Naukri", State/Board Name]
+        2. "labels": [EXACTLY ONE matching category from: "Latest Jobs" | "Result" | "Admit Card" | "Answer Key" | "Admission" | "Syllabus" | "Scholarship" | "Exam Date", plus optionally 1 short Board/State name. NEVER add "Sarkari Naukri" or multiple category labels!]
         3. "summary": 2-line pure Devanagari Hindi summary for Telegram channel
         4. "banner": {{"line1": "...", "line2": "...", "highlight": "...", "bottom_date": "..."}}
         5. "html_content": Complete Blogger HTML code (single line, no newlines, no html/head/body/H1 tags).
