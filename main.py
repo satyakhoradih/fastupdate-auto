@@ -673,10 +673,10 @@ def build_post_banner_html(banner_info, alt_text):
     eng_title = re.sub(r"\s+", " ", eng_title).strip(" -:|") or "SARKARI NAUKRI UPDATE 2026"
     line1 = clean_banner_text(banner_info.get("line1", eng_title), 24).upper()
     line2 = clean_banner_text(eng_title, 34)
-    highlight = clean_banner_text(
-        re.sub(r"[^\x00-\x7F]+", " ", str(banner_info.get("highlight", "APPLY ONLINE"))).strip() or "OFFICIAL UPDATE OUT",
-        24
-    ).upper()
+    raw_hl = re.sub(r"[^\x00-\x7F]+", " ", str(banner_info.get("highlight", "APPLY ONLINE"))).strip(" :-|")
+    if not raw_hl or raw_hl.isdigit():
+        raw_hl = f"TOTAL POSTS: {raw_hl}" if raw_hl.isdigit() else "APPLY ONLINE"
+    highlight = clean_banner_text(raw_hl, 24).upper()
 
     f_brand = load_bold_font(28)
     f_line1 = load_bold_font(54 if len(line1) <= 18 else 44)
@@ -997,7 +997,7 @@ def main():
         8. BANNER TEXT (Clean & Complete):
            - `line1`: Max 24 chars (English Exam/Board Name + Year)
            - `line2`: Max 28 chars (Pure Devanagari Hindi Post/Update Name)
-           - `highlight`: Max 22 chars (Total Posts / Status in Hindi/English)
+           - `highlight`: Max 22 chars (STRICTLY IN ENGLISH ONLY, NO Hindi/Devanagari. Example: "TOTAL POSTS: 12" or "APPLY ONLINE" or "ADMIT CARD OUT")
            - `bottom_date`: Max 30 chars (Short Last Date in Hindi)
 
         Topic: {chosen['title']}
