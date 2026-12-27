@@ -1022,7 +1022,7 @@ def main():
             contents=article_prompt,
             config=types.GenerateContentConfig(
                 max_output_tokens=16384,
-                temperature=0.35,
+                temperature=0.2,
                 response_mime_type="application/json",
             ),
             max_retries=2,
