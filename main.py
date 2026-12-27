@@ -997,7 +997,7 @@ def main():
         8. BANNER TEXT (Clean & Complete):
            - `line1`: Max 24 chars (English Exam/Board Name + Year)
            - `line2`: Max 28 chars (Pure Devanagari Hindi Post/Update Name)
-           - `highlight`: Max 22 chars (STRICTLY IN ENGLISH ONLY, NO Hindi/Devanagari. Example: "TOTAL POSTS: 12" or "APPLY ONLINE" or "ADMIT CARD OUT")
+           - `highlight`: Max 22 chars (STRICTLY IN ENGLISH ONLY, NO Hindi/Devanagari. For ANY Recruitment/Vacancy post, you MUST write the exact vacancy count like "TOTAL POSTS: 1458" or "1458 VACANCIES". Only use "ADMIT CARD OUT" / "RESULT OUT" / "ANSWER KEY OUT" if it is NOT a vacancy post or if total posts are genuinely not given in the notice.)
            - `bottom_date`: Max 30 chars (Short Last Date in Hindi)
 
         Topic: {chosen['title']}
