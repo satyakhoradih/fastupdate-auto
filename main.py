@@ -897,18 +897,26 @@ def extract_json(text):
 
 
 def main():
+    MAX_POSTS_PER_RUN = 2  # Har run mein maximum 2 posts publish/update hongi
+    posts_done = 0
+    failed_this_run = set()
+
     posted_urls = load_posted()
     client = genai.Client(api_key=GEMINI_API_KEY)
     token = get_google_access_token()
     existing_posts = get_recent_blogger_posts(token)
 
-    # Max 10 attempts taaki purani/expired/duplicate posts skip karke 2-3 din wala taza update mil sake
-    for attempt in range(1, 11):
-        print(f"\n🔄 --- Attempt {attempt}/10 ---")
-        chosen = fetch_best_new_link(posted_urls)
+    # Max 15 attempts taaki 2 fresh posts mil sakein aur error hone par agla link try ho
+    for attempt in range(1, 16):
+        if posts_done >= MAX_POSTS_PER_RUN:
+            print(f"🎉 Target poora hua! Is run mein {posts_done} posts publish/update ho chuki hain.")
+            break
+
+        print(f"\n🔄 --- Attempt {attempt}/15 (Published: {posts_done}/{MAX_POSTS_PER_RUN}) ---")
+        chosen = fetch_best_new_link(posted_urls + list(failed_this_run))
         if not chosen:
             print("Koi naya valid job/result update nahi mila.")
-            return
+            break
 
         print(f"Selected topic: {chosen['title']} -> {chosen['url']}")
         page_text, official_links = fetch_page_data(chosen["url"])
@@ -1044,23 +1052,24 @@ def main():
         5. "html_content": Complete Blogger HTML code (single line, no newlines, no html/head/body/H1 tags).
         """
 
-        gen_res = generate_with_retry(
-            client=client,
-            model=MODEL_NAME,
-            contents=article_prompt,
-            config=types.GenerateContentConfig(
-                max_output_tokens=16384,
-                temperature=0.2,
-                response_mime_type="application/json",
-            ),
-            max_retries=2,
-            wait_seconds=30,
-        )
-
         try:
+            gen_res = generate_with_retry(
+                client=client,
+                model=MODEL_NAME,
+                contents=article_prompt,
+                config=types.GenerateContentConfig(
+                    max_output_tokens=16384,
+                    temperature=0.2,
+                    response_mime_type="application/json",
+                ),
+                max_retries=2,
+                wait_seconds=30,
+            )
             post_data = extract_json(gen_res.text)
         except Exception as e:
-            print(f"⚠️ JSON parse error (retrying next attempt): {e}")
+            print(f"⚠️ API / JSON Error (script crash nahi hogi, agli post try kar rahe hain): {e}")
+            failed_this_run.add(chosen["url"])
+            time.sleep(10)
             continue
 
         banner_html, top_thumb_html = build_post_banner_html(post_data.get("banner", {}), post_data["post_title"])
@@ -1075,26 +1084,31 @@ def main():
         clean_html = re.sub(r"\s*\n\s*", "", post_data["html_content"]).strip()
         final_html = top_thumb_html + toc_fix_css + insert_banner_in_middle(clean_html, banner_html)
 
-        if matched_post:
-            final_labels = detect_update_labels(
-                chosen["title"],
-                matched_post.get("labels", []),
-                post_data.get("labels", [])
-            )
-            result = update_blogger_post(
-                token,
-                matched_post["id"],
-                post_data["post_title"],
-                final_html,
-                final_labels
-            )
-            post_url = result.get("url") or matched_post.get("url")
-            print(f"🔄 Purani post UPDATE ho gayi aur TOP par aa gayi! URL: {post_url} | Labels: {final_labels}")
-        else:
-            final_labels = detect_update_labels(chosen["title"], [], post_data.get("labels", []))
-            result = post_to_blogger(token, post_data["post_title"], final_html, final_labels)
-            post_url = result.get("url")
-            print(f"✅ Nayi post PUBLISH ho gayi! Post ID: {result.get('id')} | URL: {post_url}")
+        try:
+            if matched_post:
+                final_labels = detect_update_labels(
+                    chosen["title"],
+                    matched_post.get("labels", []),
+                    post_data.get("labels", [])
+                )
+                result = update_blogger_post(
+                    token,
+                    matched_post["id"],
+                    post_data["post_title"],
+                    final_html,
+                    final_labels
+                )
+                post_url = result.get("url") or matched_post.get("url")
+                print(f"🔄 Purani post UPDATE ho gayi aur TOP par aa gayi! URL: {post_url} | Labels: {final_labels}")
+            else:
+                final_labels = detect_update_labels(chosen["title"], [], post_data.get("labels", []))
+                result = post_to_blogger(token, post_data["post_title"], final_html, final_labels)
+                post_url = result.get("url")
+                print(f"✅ Nayi post PUBLISH ho gayi! Post ID: {result.get('id')} | URL: {post_url}")
+        except Exception as e:
+            print(f"⚠️ Blogger Publish Error (agli post try kar rahe hain): {e}")
+            failed_this_run.add(chosen["url"])
+            continue
 
         if not IS_DRAFT and post_url:
             time.sleep(3)
@@ -1108,7 +1122,9 @@ def main():
 
         posted_urls.append(chosen["url"])
         save_posted(posted_urls)
-        break
+        posts_done += 1
+        existing_posts = get_recent_blogger_posts(token)
+        time.sleep(5)
 
 
 if __name__ == "__main__":
